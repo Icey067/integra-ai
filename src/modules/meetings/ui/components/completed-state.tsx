@@ -27,6 +27,7 @@ import {
   DownloadIcon,
   KeyboardIcon,
   RefreshCwIcon,
+  Share2Icon,
   UsersIcon,
 } from "lucide-react";
 
@@ -71,6 +72,7 @@ import {
   triggerSignedDownload,
 } from "./media-access-panel";
 import { RiskPanel } from "./risk-panel";
+import { ShareMeetingDialog } from "./share-meeting-dialog";
 
 interface Props {
   data: MeetingGetOne;
@@ -129,6 +131,7 @@ export const CompletedState = ({ data }: Props) => {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState("summary");
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [pendingSearchFocus, setPendingSearchFocus] = useState(false);
   const [currentTimeMs, setCurrentTimeMs] = useState<number | null>(null);
   const lastShortcutsOpenerRef = useRef<HTMLElement | null>(null);
@@ -453,6 +456,12 @@ export const CompletedState = ({ data }: Props) => {
 
   return (
     <div className="flex flex-col gap-y-4">
+      <ShareMeetingDialog
+        meetingId={data.id}
+        meetingName={data.name}
+        open={shareDialogOpen}
+        onOpenChange={setShareDialogOpen}
+      />
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {openRiskCount > 0
           ? `${openRiskCount} open ${openRiskCount === 1 ? "risk" : "risks"} detected for this meeting.`
@@ -735,16 +744,29 @@ export const CompletedState = ({ data }: Props) => {
                   <SparklesIcon className="size-4" />
                   <p>General summary</p>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void handleCopySummary()}
-                  aria-label="Copy meeting summary as Markdown"
-                >
-                  <CopyIcon aria-hidden="true" />
-                  Copy summary
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShareDialogOpen(true)}
+                    disabled={Boolean(data.redactedAt)}
+                    aria-label="Share meeting summary"
+                  >
+                    <Share2Icon aria-hidden="true" />
+                    Share
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleCopySummary()}
+                    aria-label="Copy meeting summary as Markdown"
+                  >
+                    <CopyIcon aria-hidden="true" />
+                    Copy summary
+                  </Button>
+                </div>
               </div>
 
               <Badge
