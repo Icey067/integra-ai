@@ -24,6 +24,7 @@ import {
   agents,
   meetingAccessPolicies,
   meetingDecisionItems,
+  meetingEngagementSegments,
   meetingMediaAccessLogs,
   meetingRiskAlerts,
   meetingRisks,
@@ -1867,6 +1868,72 @@ export const meetingsRouter = createTRPCRouter({
         ...redactMeetingMediaFields(meetingRow),
         mediaPolicy: resolveEffectiveMediaPolicy(mediaPolicy),
       };
+    }),
+
+  getEngagementTimeline: protectedProcedure
+    .input(z.object({ meetingId: z.string().trim().min(1) }))
+    .query(async ({ ctx, input }) => {
+      const [row] = await db
+        .select({
+          meeting: {
+            id: meetings.id,
+            userId: meetings.userId,
+            redactedAt: meetings.redactedAt,
+            transcriptPurgedAt: meetings.transcriptPurgedAt,
+          },
+          policy: meetingAccessPolicies,
+        })
+        .from(meetings)
+        .leftJoin(
+          meetingAccessPolicies,
+          eq(meetingAccessPolicies.meetingId, meetings.id)
+        )
+        .where(eq(meetings.id, input.meetingId));
+
+      if (!row?.meeting || row.meeting.userId !== ctx.auth.user.id) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Meeting not found",
+        });
+      }
+
+      const evaluation = evaluateMediaAccess({
+        actorUserId: ctx.auth.user.id,
+        meeting: {
+          id: row.meeting.id,
+          userId: row.meeting.userId,
+          transcriptUrl: "https://engagement.integra.example/transcript",
+        },
+        policy: row.policy ?? null,
+        asset: "transcript",
+      });
+
+      if (!evaluation.allowed) {
+        throw toMediaTRPCError(evaluation);
+      }
+
+      if (row.meeting.redactedAt || row.meeting.transcriptPurgedAt) {
+        return [];
+      }
+
+      return db
+        .select({
+          id: meetingEngagementSegments.id,
+          meetingId: meetingEngagementSegments.meetingId,
+          segmentIndex: meetingEngagementSegments.segmentIndex,
+          startMs: meetingEngagementSegments.startMs,
+          endMs: meetingEngagementSegments.endMs,
+          sentiment: meetingEngagementSegments.sentiment,
+          engagementScore: meetingEngagementSegments.engagementScore,
+          topicLabel: meetingEngagementSegments.topicLabel,
+          createdAt: meetingEngagementSegments.createdAt,
+        })
+        .from(meetingEngagementSegments)
+        .where(eq(meetingEngagementSegments.meetingId, row.meeting.id))
+        .orderBy(
+          asc(meetingEngagementSegments.segmentIndex),
+          asc(meetingEngagementSegments.startMs)
+        );
     }),
 
   getMany: protectedProcedure

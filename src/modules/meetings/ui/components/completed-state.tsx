@@ -70,6 +70,7 @@ import {
   MediaAccessPanel,
   triggerSignedDownload,
 } from "./media-access-panel";
+import { EngagementTimeline } from "./engagement-timeline";
 import { RiskPanel } from "./risk-panel";
 
 interface Props {
@@ -251,6 +252,19 @@ export const CompletedState = ({ data }: Props) => {
     isTranscriptPolicyBlocked ||
     speakerAnalyticsQuery.error?.data?.code === "FORBIDDEN";
 
+  const engagementTimelineQuery = useQuery({
+    ...trpc.meetings.getEngagementTimeline.queryOptions({ meetingId: data.id }),
+    enabled:
+      Boolean(data.hasTranscript) &&
+      !data.transcriptPurgedAt &&
+      !data.redactedAt &&
+      !isTranscriptPolicyBlocked,
+  });
+
+  const isEngagementForbidden =
+    isTranscriptPolicyBlocked ||
+    engagementTimelineQuery.error?.data?.code === "FORBIDDEN";
+
   const {
     mutate: mutateRecordingAccess,
     isPending: isLoadingRecordingAccess,
@@ -366,6 +380,21 @@ export const CompletedState = ({ data }: Props) => {
       toast.error("Unable to seek to this recording timestamp.");
     }
   }, []);
+
+  const handleEngagementSeek = (timestampMs: number) => {
+    if (data.hasRecording && !isRecordingPolicyBlocked) {
+      handleTimestampClick(timestampMs);
+      return;
+    }
+
+    if (!data.transcriptPurgedAt && !isTranscriptPolicyBlocked) {
+      setCurrentTimeMs(timestampMs);
+      setActiveTab("transcript");
+      return;
+    }
+
+    toast.error("Recording and transcript playback are unavailable for this meeting.");
+  };
 
   const handleTimestampClick = (timestampMs: number) => {
     if (!data.hasRecording) {
@@ -1008,6 +1037,21 @@ export const CompletedState = ({ data }: Props) => {
                 )}
               </CardContent>
             </Card>
+          )}
+
+          {!data.transcriptPurgedAt && data.hasTranscript && (
+            <EngagementTimeline
+              segments={engagementTimelineQuery.data ?? []}
+              isLoading={engagementTimelineQuery.isPending && !isEngagementForbidden}
+              isError={engagementTimelineQuery.isError && !isEngagementForbidden}
+              isPolicyRestricted={isEngagementForbidden}
+              isRevoked={Boolean(data.mediaPolicy?.revokedAt)}
+              isRetrying={engagementTimelineQuery.isFetching}
+              errorMessage={engagementTimelineQuery.error?.message}
+              canSeekRecording={Boolean(data.hasRecording && !isRecordingPolicyBlocked)}
+              onRetry={() => void engagementTimelineQuery.refetch()}
+              onSelectSegment={handleEngagementSeek}
+            />
           )}
         </TabsContent>
       </Tabs>
