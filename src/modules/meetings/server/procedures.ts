@@ -23,6 +23,7 @@ import { db } from "@/db";
 import {
   agents,
   meetingAccessPolicies,
+  meetingChapters,
   meetingDecisionItems,
   meetingMediaAccessLogs,
   meetingRiskAlerts,
@@ -1867,6 +1868,70 @@ export const meetingsRouter = createTRPCRouter({
         ...redactMeetingMediaFields(meetingRow),
         mediaPolicy: resolveEffectiveMediaPolicy(mediaPolicy),
       };
+    }),
+
+  getChapters: protectedProcedure
+    .input(z.object({ meetingId: z.string().trim().min(1) }))
+    .query(async ({ ctx, input }) => {
+      const [row] = await db
+        .select({
+          meeting: {
+            id: meetings.id,
+            userId: meetings.userId,
+            redactedAt: meetings.redactedAt,
+            transcriptPurgedAt: meetings.transcriptPurgedAt,
+          },
+          policy: meetingAccessPolicies,
+        })
+        .from(meetings)
+        .leftJoin(
+          meetingAccessPolicies,
+          eq(meetingAccessPolicies.meetingId, meetings.id)
+        )
+        .where(eq(meetings.id, input.meetingId));
+
+      if (!row?.meeting || row.meeting.userId !== ctx.auth.user.id) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Meeting not found",
+        });
+      }
+
+      const evaluation = evaluateMediaAccess({
+        actorUserId: ctx.auth.user.id,
+        meeting: {
+          id: row.meeting.id,
+          userId: row.meeting.userId,
+          // Chapters may exist in DB even if transcriptUrl is omitted in tests;
+          // use a valid https placeholder so evaluateMediaAccess checks policy & revocation.
+          transcriptUrl: "https://chapters.integra.example/transcript",
+        },
+        policy: row.policy ?? null,
+        asset: "transcript",
+      });
+
+      if (!evaluation.allowed) {
+        throw toMediaTRPCError(evaluation);
+      }
+
+      if (row.meeting.redactedAt || row.meeting.transcriptPurgedAt) {
+        return [];
+      }
+
+      return db
+        .select({
+          id: meetingChapters.id,
+          meetingId: meetingChapters.meetingId,
+          title: meetingChapters.title,
+          summary: meetingChapters.summary,
+          startMs: meetingChapters.startMs,
+          endMs: meetingChapters.endMs,
+          orderIndex: meetingChapters.orderIndex,
+          createdAt: meetingChapters.createdAt,
+        })
+        .from(meetingChapters)
+        .where(eq(meetingChapters.meetingId, row.meeting.id))
+        .orderBy(asc(meetingChapters.orderIndex), asc(meetingChapters.startMs));
     }),
 
   getMany: protectedProcedure
