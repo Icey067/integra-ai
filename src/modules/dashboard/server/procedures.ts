@@ -9,6 +9,7 @@ import {
   getOwnerUsageSummary,
   usageByMeetingInputSchema,
   usageSummaryInputSchema,
+  usageCsvInputSchema,
 } from "./usage-telemetry";
 
 const ACTIVITY_DAYS = 14;
@@ -141,6 +142,6 @@ export const dashboardRouter = createTRPCRouter({
     .query(({ ctx, input }) => getOwnerUsageByMeeting(ctx.auth.user.id, input)),
 
   exportUsageCsv: protectedProcedure
-    .input(usageSummaryInputSchema)
+    .input(usageCsvInputSchema)
     .mutation(({ ctx, input }) => exportOwnerUsageCsv(ctx.auth.user.id, input)),
 });

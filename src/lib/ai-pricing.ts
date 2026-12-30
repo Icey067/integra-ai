@@ -3,13 +3,14 @@
  * (1 USD = 1,000,000 micro-USD).
  *
  * Pricing source: OpenAI API standard-tier pricing
- * https://platform.openai.com/docs/pricing
+ * https://developers.openai.com/api/docs/pricing
  * Verified: 2026-12-31
  */
 
 export interface AiModelPricing {
   /** Input rate in micro-USD per 1,000,000 tokens (e.g. $2.50 => 2_500_000). */
   readonly inputMicroUsdPerMillionTokens: number;
+  readonly cachedInputMicroUsdPerMillionTokens: number;
   /** Output rate in micro-USD per 1,000,000 tokens (e.g. $10.00 => 10_000_000). */
   readonly outputMicroUsdPerMillionTokens: number;
   readonly source: string;
@@ -22,15 +23,17 @@ const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 
 const GPT_4O_PRICING: AiModelPricing = {
   inputMicroUsdPerMillionTokens: 2_500_000,
+  cachedInputMicroUsdPerMillionTokens: 1_250_000,
   outputMicroUsdPerMillionTokens: 10_000_000,
-  source: "https://platform.openai.com/docs/pricing",
+  source: "https://developers.openai.com/api/docs/models/gpt-4o",
   verifiedAt: "2026-12-31",
 };
 
 const GPT_4O_MINI_PRICING: AiModelPricing = {
   inputMicroUsdPerMillionTokens: 150_000,
+  cachedInputMicroUsdPerMillionTokens: 75_000,
   outputMicroUsdPerMillionTokens: 600_000,
-  source: "https://platform.openai.com/docs/pricing",
+  source: "https://developers.openai.com/api/docs/models/gpt-4o-mini",
   verifiedAt: "2026-12-31",
 };
 
@@ -44,6 +47,7 @@ export const AI_MODEL_PRICING: Readonly<Record<string, AiModelPricing>> = {
 
 export interface TokenUsageInput {
   promptTokens: number;
+  cachedTokens?: number;
   completionTokens: number;
 }
 
@@ -54,8 +58,9 @@ export function normalizeModelIdentifier(model: string): string {
 export function getAiModelPricing(model: string): AiModelPricing | null {
   if (typeof model !== "string") return null;
   const normalized = normalizeModelIdentifier(model);
-  if (!normalized) return null;
-  return AI_MODEL_PRICING[normalized] ?? null;
+  return Object.hasOwn(AI_MODEL_PRICING, normalized)
+    ? AI_MODEL_PRICING[normalized]
+    : null;
 }
 
 export function isKnownAiModelPricing(model: string): boolean {
@@ -93,13 +98,19 @@ export function estimateAiCostMicros(
     return null;
   }
 
+  const { cachedTokens = 0 } = usage;
+  if (!isValidNonNegativeSafeInt(cachedTokens) || cachedTokens > usage.promptTokens) {
+    return null;
+  }
+
   const pricing = getAiModelPricing(model);
   if (!pricing) {
     return 0;
   }
 
   const numerator =
-    BigInt(usage.promptTokens) * BigInt(pricing.inputMicroUsdPerMillionTokens) +
+    BigInt(usage.promptTokens - cachedTokens) * BigInt(pricing.inputMicroUsdPerMillionTokens) +
+    BigInt(cachedTokens) * BigInt(pricing.cachedInputMicroUsdPerMillionTokens) +
     BigInt(usage.completionTokens) * BigInt(pricing.outputMicroUsdPerMillionTokens);
 
   const micros = (numerator + HALF_MILLION) / TOKENS_PER_MILLION;

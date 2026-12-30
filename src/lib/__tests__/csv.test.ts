@@ -12,7 +12,7 @@ describe("CSV serialization (#364)", () => {
     const csv = buildUsageCsv([]);
     assert.strictEqual(
       csv,
-      '"Timestamp","Meeting ID","Pipeline","Model","Prompt tokens","Completion tokens","Total tokens","Latency (ms)","Estimated cost (USD)","Status"'
+      '"Timestamp","Meeting ID","Pipeline","Model","Prompt tokens","Completion tokens","Total tokens","Latency (ms)","Estimated cost (USD)","Status","Retries"'
     );
   });
 
@@ -57,6 +57,7 @@ describe("CSV serialization (#364)", () => {
         latencyMs: 1_420,
         estimatedCostUsdMicros: 10_000,
         status: "succeeded",
+        retryCount: 0,
       },
       {
         createdAt: "2026-12-30T11:00:00.000Z",
@@ -69,6 +70,7 @@ describe("CSV serialization (#364)", () => {
         latencyMs: 850,
         estimatedCostUsdMicros: null,
         status: "failed",
+        retryCount: 2,
       },
     ]);
 
@@ -76,16 +78,23 @@ describe("CSV serialization (#364)", () => {
     assert.strictEqual(lines.length, 3);
     assert.strictEqual(
       lines[1],
-      '"2026-12-30T10:15:30.000Z","mtg_123","summary","gpt-4o","2000","500","2500","1420","0.010000","succeeded"'
+      '"2026-12-30T10:15:30.000Z","mtg_123","summary","gpt-4o","2000","500","2500","1420","0.010000","succeeded","0"'
     );
     assert.strictEqual(
       lines[2],
-      '"2026-12-30T11:00:00.000Z","","ask_ai","\'=custom-model","","","","850","","failed"'
+      '"2026-12-30T11:00:00.000Z","","ask_ai","\'=custom-model","","","","850","","failed","2"'
     );
   });
 
   it("generates deterministic owner-facing filenames", () => {
     const fixedNow = new Date("2026-12-31T12:00:00.000Z");
+    assert.strictEqual(
+      buildUsageCsvFilename(
+        "2026-12-24T08:00:00.000Z", "2026-12-31T07:59:59.999Z", fixedNow,
+        { localFrom: "2026-12-24", localTo: "2026-12-30" }
+      ),
+      "integra-ai-usage-2026-12-24-to-2026-12-30.csv"
+    );
     assert.strictEqual(
       buildUsageCsvFilename(null, null, fixedNow),
       "integra-ai-usage-2026-12-31.csv"

@@ -21,6 +21,7 @@ export const AI_USAGE_STATUSES = [
 
 export interface NormalizedProviderUsage {
   promptTokens: number;
+  cachedTokens?: number;
   completionTokens: number;
   totalTokens: number;
 }
@@ -32,6 +33,8 @@ export interface RecordAiUsageInput {
   model: string;
   usage: NormalizedProviderUsage | null | undefined;
   latencyMs: number;
+  /** Additional attempts represented by this event, excluding the initial call. */
+  retryCount?: number;
   status: AiUsageStatusValue;
 }
 
@@ -73,6 +76,17 @@ export function extractOpenAiUsage(
     return null;
   }
 
+  const details = record.prompt_tokens_details ?? record.promptTokensDetails ?? undefined;
+  if (details !== undefined && (typeof details !== "object" || Array.isArray(details))) {
+    return null;
+  }
+  const fields = details as Record<string, unknown> | undefined;
+  const rawCached = fields && "cached_tokens" in fields
+    ? fields.cached_tokens
+    : fields?.cachedTokens ?? record.cachedTokens;
+  const cachedTokens = rawCached === undefined ? 0 : parseNonNegativeSafeInt(rawCached);
+  if (cachedTokens === null || cachedTokens > promptTokens) return null;
+
   const rawTotal = parseNonNegativeSafeInt(
     record.total_tokens ?? record.totalTokens
   );
@@ -90,6 +104,7 @@ export function extractOpenAiUsage(
 
   return {
     promptTokens,
+    cachedTokens,
     completionTokens,
     totalTokens,
   };
@@ -176,12 +191,14 @@ export function buildAiUsageEventRecord(
     completionTokens: usage ? usage.completionTokens : null,
     totalTokens: usage ? usage.totalTokens : null,
     latencyMs: normalizeLatencyMs(input.latencyMs),
+    retryCount: input.retryCount ?? 0,
     estimatedCostUsdMicros,
     status: input.status,
   };
 }
 
 export interface TelemetryPersistenceDeps {
+  timeoutMs?: number;
   insertEvent: (row: AiUsageEventInsert) => Promise<void>;
   onError?: (context: {
     pipeline: AiUsagePipelineValue;
@@ -210,7 +227,20 @@ export async function recordAiUsageEventSafe(
 ): Promise<boolean> {
   try {
     const record = buildAiUsageEventRecord(input);
-    await deps.insertEvent(record);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // Promise.race observes late rejections even after a timeout wins.
+      await Promise.race([
+        deps.insertEvent(record),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new DOMException("Telemetry insert timed out", "TimeoutError"));
+          }, deps.timeoutMs ?? 2_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
     return true;
   } catch (error) {
     try {

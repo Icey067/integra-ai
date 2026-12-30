@@ -164,11 +164,27 @@ export const MeetingUsagePanel = ({ meetingId }: MeetingUsagePanelProps) => {
           </CardHeader>
           <CardContent>
             <div className="text-xl font-semibold tabular-nums">
-              {formatUsdMicros(totals.estimatedCostUsdMicros)}
+              {totals.pricedEventsCount
+                ? formatUsdMicros(totals.estimatedCostUsdMicros)
+                : "Unavailable"}
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
-              Estimated spend
+              {totals.pricedEventsCount === totals.eventCount
+                ? "Estimated spend"
+                : totals.pricedEventsCount > 0
+                  ? "Partial estimate"
+                  : "No priced operations"}
             </p>
+            {totals.missingUsageEventsCount > 0 && (
+              <p className="text-xs text-muted-foreground">
+                Missing token usage for {totals.missingUsageEventsCount} operations.
+              </p>
+            )}
+            {totals.unknownPricingEventsCount > 0 && (
+              <p className="text-xs text-muted-foreground">
+                Unknown pricing for {totals.unknownPricingEventsCount} operations.
+              </p>
+            )}
           </CardContent>
         </Card>
 
@@ -200,7 +216,8 @@ export const MeetingUsagePanel = ({ meetingId }: MeetingUsagePanelProps) => {
               {totals.succeededCount}/{totals.eventCount}
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
-              {formatSuccessRate(totals.succeededCount, totals.eventCount)}
+              {formatSuccessRate(totals.succeededCount, totals.eventCount)} ·{" "}
+              {totals.retryCount} retries
             </p>
           </CardContent>
         </Card>
@@ -219,7 +236,7 @@ export const MeetingUsagePanel = ({ meetingId }: MeetingUsagePanelProps) => {
               </div>
               <p className="text-muted-foreground tabular-nums">
                 {formatTokenCount(row.totalTokens)} tokens ·{" "}
-                {formatLatencyMs(row.avgLatencyMs)}
+                {formatLatencyMs(row.avgLatencyMs)} · {row.retryCount} retries
               </p>
               <p className="font-medium tabular-nums">
                 {formatUsdMicros(row.estimatedCostUsdMicros)}
@@ -247,6 +264,7 @@ export const MeetingUsagePanel = ({ meetingId }: MeetingUsagePanelProps) => {
                 <TableHead className="text-right">Output</TableHead>
                 <TableHead className="text-right">Latency</TableHead>
                 <TableHead className="text-right">Est. cost</TableHead>
+                <TableHead className="text-right">Retries</TableHead>
                 <TableHead className="text-right">Status</TableHead>
               </TableRow>
             </TableHeader>
@@ -273,6 +291,9 @@ export const MeetingUsagePanel = ({ meetingId }: MeetingUsagePanelProps) => {
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {formatUsdMicros(event.estimatedCostUsdMicros)}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {event.retryCount}
                   </TableCell>
                   <TableCell className="text-right">
                     <Badge

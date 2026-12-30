@@ -15,7 +15,7 @@ describe("AI pricing engine (#364)", () => {
     for (const model of ["gpt-4o", "gpt-4o-mini"]) {
       const pricing = getAiModelPricing(model);
       assert.ok(pricing);
-      assert.ok(pricing.source.startsWith("https://platform.openai.com/"));
+      assert.ok(pricing.source.startsWith("https://developers.openai.com/api/docs/models/"));
       assert.ok(pricing.verifiedAt.length > 0);
       assert.ok(AI_MODEL_PRICING[model]);
     }
@@ -76,6 +76,21 @@ describe("AI pricing engine (#364)", () => {
       }),
       1_200
     );
+  });
+
+  it("charges the reduced rate only for the cached subset of prompt tokens", () => {
+    const usage = { promptTokens: 2_000, completionTokens: 500, cachedTokens: 1_200 };
+    assert.strictEqual(estimateAiCostMicros("gpt-4o", usage), 8_500);
+    assert.strictEqual(estimateAiCostMicros("gpt-4o-mini", usage), 510);
+    assert.strictEqual(estimateAiCostMicros("gpt-4o", { ...usage, cachedTokens: 2_001 }), null);
+    assert.strictEqual(estimateAiCostMicros("gpt-4o", { ...usage, cachedTokens: -1 }), null);
+  });
+
+  it("treats inherited object keys as unknown models", () => {
+    for (const name of ["constructor", "__proto__"]) {
+      assert.strictEqual(getAiModelPricing(name), null);
+      assert.strictEqual(estimateAiCostMicros(name, { promptTokens: 5, completionTokens: 2 }), 0);
+    }
   });
 
   it("falls back safely to 0 for unknown custom models when usage is valid", () => {

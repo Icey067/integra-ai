@@ -39,6 +39,7 @@ export async function extractMeetingTasks(meetingId: string, expectedSummary: st
       userId: meeting.ownerId,
       meetingId,
       pipeline: "tasks",
+      retryCount: 0,
       model: openaiModels.extraction,
       usage: null,
       latencyMs: performance.now() - startedAt,
@@ -48,18 +49,23 @@ export async function extractMeetingTasks(meetingId: string, expectedSummary: st
   }
 
   const latencyMs = performance.now() - startedAt;
-  const raw = result.choices[0]?.message.content;
-  await recordAiUsageEventSafe({
-    userId: meeting.ownerId,
-    meetingId,
-    pipeline: "tasks",
-    model: result.model || openaiModels.extraction,
-    usage: extractOpenAiUsage(result.usage),
-    latencyMs,
-    status: raw ? "succeeded" : "failed",
-  });
-  if (!raw) throw new Error("Empty task extraction response");
-  const suggestions = parseExtractedTasks(raw);
+  let suggestions: ReturnType<typeof parseExtractedTasks> | undefined;
+  try {
+    const raw = result.choices[0]?.message.content;
+    if (!raw) throw new Error("Empty task extraction response");
+    suggestions = parseExtractedTasks(raw);
+  } finally {
+    await recordAiUsageEventSafe({
+      userId: meeting.ownerId,
+      meetingId,
+      pipeline: "tasks",
+      retryCount: 0,
+      model: result.model || openaiModels.extraction,
+      usage: extractOpenAiUsage(result.usage),
+      latencyMs,
+      status: suggestions ? "succeeded" : "failed",
+    });
+  }
   const hash = summaryHash(expectedSummary);
   let count = 0;
   for (const suggestion of suggestions) {

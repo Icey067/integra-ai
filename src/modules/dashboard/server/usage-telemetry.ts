@@ -17,6 +17,7 @@ import { serializeCsv, type CsvColumn } from "@/lib/csv";
 import { REVERSED_DATE_RANGE_MESSAGE } from "@/lib/filters";
 
 export const MAX_CSV_EXPORT_ROWS = 10_000;
+const MEETING_LIMIT = 50;
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export function parseDateBoundary(
@@ -83,6 +84,14 @@ export const usageDateRangeSchema = z
 
 export const usageSummaryInputSchema = usageDateRangeSchema.default({});
 
+const calendarDate = z.string().refine((value) =>
+  DATE_ONLY_PATTERN.test(value) && parseDateBoundary(value, "start") !== null
+);
+export const usageCsvInputSchema = usageDateRangeSchema.and(z.object({
+  localFrom: calendarDate.optional(),
+  localTo: calendarDate.optional(),
+})).default({});
+
 export const usageByMeetingInputSchema = z
   .object({
     meetingId: z.string().trim().min(1, "Meeting ID is required"),
@@ -110,8 +119,10 @@ export interface UsageTotals {
   eventCount: number;
   succeededCount: number;
   failedCount: number;
+  retryCount: number;
   unknownPricingEventsCount: number;
   missingUsageEventsCount: number;
+  pricedEventsCount: number;
 }
 
 export interface PipelineUsageBreakdown {
@@ -119,6 +130,7 @@ export interface PipelineUsageBreakdown {
   eventCount: number;
   succeededCount: number;
   failedCount: number;
+  retryCount: number;
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
@@ -132,6 +144,7 @@ export interface ModelUsageBreakdown {
   eventCount: number;
   succeededCount: number;
   failedCount: number;
+  retryCount: number;
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
@@ -146,6 +159,7 @@ export interface MeetingUsageSummaryRow {
   eventCount: number;
   succeededCount: number;
   failedCount: number;
+  retryCount: number;
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
@@ -165,6 +179,7 @@ export interface UsageEventMetadataRow {
   latencyMs: number;
   estimatedCostUsdMicros: number | null;
   status: AiUsageStatusValue;
+  retryCount: number;
   createdAt: string;
 }
 
@@ -179,6 +194,7 @@ export interface UsageCsvRow extends Record<string, unknown> {
   latencyMs: number;
   estimatedCostUsd: string;
   status: AiUsageStatusValue;
+  retryCount: number;
 }
 
 const USAGE_CSV_COLUMNS: ReadonlyArray<CsvColumn<UsageCsvRow>> = [
@@ -192,6 +208,7 @@ const USAGE_CSV_COLUMNS: ReadonlyArray<CsvColumn<UsageCsvRow>> = [
   { key: "latencyMs", header: "Latency (ms)" },
   { key: "estimatedCostUsd", header: "Estimated cost (USD)" },
   { key: "status", header: "Status" },
+  { key: "retryCount", header: "Retries" },
 ];
 
 export function buildUsageCsv(
@@ -206,6 +223,7 @@ export function buildUsageCsv(
     latencyMs: number;
     estimatedCostUsdMicros: number | null;
     status: AiUsageStatusValue;
+    retryCount: number;
   }>
 ): string {
   const csvRows: UsageCsvRow[] = rows.map((row) => ({
@@ -222,6 +240,7 @@ export function buildUsageCsv(
     latencyMs: row.latencyMs,
     estimatedCostUsd: microsToUsdDecimalString(row.estimatedCostUsdMicros),
     status: row.status,
+    retryCount: row.retryCount,
   }));
 
   return serializeCsv(USAGE_CSV_COLUMNS, csvRows);
@@ -230,12 +249,17 @@ export function buildUsageCsv(
 export function buildUsageCsvFilename(
   from?: string | null,
   to?: string | null,
-  now: Date = new Date()
+  now: Date = new Date(),
+  localDates: { localFrom?: string; localTo?: string } = {}
 ): string {
   const fromDate = parseDateBoundary(from, "start");
   const toDate = parseDateBoundary(to, "end");
-  const fromPart = fromDate ? fromDate.toISOString().slice(0, 10) : "start";
-  const toPart = toDate ? toDate.toISOString().slice(0, 10) : now.toISOString().slice(0, 10);
+  const fromPart = fromDate
+    ? localDates.localFrom ?? fromDate.toISOString().slice(0, 10)
+    : "start";
+  const toPart = toDate
+    ? localDates.localTo ?? toDate.toISOString().slice(0, 10)
+    : now.toISOString().slice(0, 10);
   if (!fromDate && !toDate) {
     return `integra-ai-usage-${now.toISOString().slice(0, 10)}.csv`;
   }
@@ -283,6 +307,7 @@ async function queryAggregates(whereClause: SQL) {
         avgLatencyMs: sql<string>`coalesce(avg(${aiUsageEvents.latencyMs}), 0)`,
         eventCount: sql<string>`count(*)`,
         succeededCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'succeeded')`,
+        retryCount: sql<string>`coalesce(sum(${aiUsageEvents.retryCount}), 0)`,
         failedCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'failed')`,
         missingUsageEventsCount: sql<string>`count(*) filter (where ${aiUsageEvents.promptTokens} is null or ${aiUsageEvents.completionTokens} is null)`,
       })
@@ -293,6 +318,7 @@ async function queryAggregates(whereClause: SQL) {
         pipeline: aiUsageEvents.pipeline,
         eventCount: sql<string>`count(*)`,
         succeededCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'succeeded')`,
+        retryCount: sql<string>`coalesce(sum(${aiUsageEvents.retryCount}), 0)`,
         failedCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'failed')`,
         promptTokens: sql<string>`coalesce(sum(${aiUsageEvents.promptTokens}), 0)`,
         completionTokens: sql<string>`coalesce(sum(${aiUsageEvents.completionTokens}), 0)`,
@@ -307,8 +333,10 @@ async function queryAggregates(whereClause: SQL) {
     db
       .select({
         model: aiUsageEvents.model,
+        pricedEventsCount: sql<string>`count(${aiUsageEvents.estimatedCostUsdMicros})`,
         eventCount: sql<string>`count(*)`,
         succeededCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'succeeded')`,
+        retryCount: sql<string>`coalesce(sum(${aiUsageEvents.retryCount}), 0)`,
         failedCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'failed')`,
         promptTokens: sql<string>`coalesce(sum(${aiUsageEvents.promptTokens}), 0)`,
         completionTokens: sql<string>`coalesce(sum(${aiUsageEvents.completionTokens}), 0)`,
@@ -336,6 +364,7 @@ async function queryAggregates(whereClause: SQL) {
       eventCount: count,
       succeededCount: toSafeNumber(row.succeededCount),
       failedCount: toSafeNumber(row.failedCount),
+      retryCount: toSafeNumber(row.retryCount),
       promptTokens: toSafeNumber(row.promptTokens),
       completionTokens: toSafeNumber(row.completionTokens),
       totalTokens: toSafeNumber(row.totalTokens),
@@ -345,10 +374,13 @@ async function queryAggregates(whereClause: SQL) {
   });
 
   let unknownPricingEventsCount = 0;
+  let pricedEventsCount = 0;
   const byModel: ModelUsageBreakdown[] = modelRows.map((row) => {
     const count = toSafeNumber(row.eventCount);
     const hasKnownPricing = isKnownAiModelPricing(row.model);
-    if (!hasKnownPricing) {
+    if (hasKnownPricing) {
+      pricedEventsCount += toSafeNumber(row.pricedEventsCount);
+    } else {
       unknownPricingEventsCount += count;
     }
     return {
@@ -357,6 +389,7 @@ async function queryAggregates(whereClause: SQL) {
       eventCount: count,
       succeededCount: toSafeNumber(row.succeededCount),
       failedCount: toSafeNumber(row.failedCount),
+      retryCount: toSafeNumber(row.retryCount),
       promptTokens: toSafeNumber(row.promptTokens),
       completionTokens: toSafeNumber(row.completionTokens),
       totalTokens: toSafeNumber(row.totalTokens),
@@ -374,7 +407,9 @@ async function queryAggregates(whereClause: SQL) {
     eventCount,
     succeededCount: toSafeNumber(rawTotals?.succeededCount),
     failedCount: toSafeNumber(rawTotals?.failedCount),
+    retryCount: toSafeNumber(rawTotals?.retryCount),
     unknownPricingEventsCount,
+    pricedEventsCount,
     missingUsageEventsCount: toSafeNumber(rawTotals?.missingUsageEventsCount),
   };
 
@@ -397,6 +432,7 @@ export async function getOwnerUsageSummary(
           meetingStatus: meetings.status,
           eventCount: sql<string>`count(*)`,
           succeededCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'succeeded')`,
+          retryCount: sql<string>`coalesce(sum(${aiUsageEvents.retryCount}), 0)`,
           failedCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'failed')`,
           promptTokens: sql<string>`coalesce(sum(${aiUsageEvents.promptTokens}), 0)`,
           completionTokens: sql<string>`coalesce(sum(${aiUsageEvents.completionTokens}), 0)`,
@@ -420,7 +456,7 @@ export async function getOwnerUsageSummary(
           desc(sql`coalesce(sum(${aiUsageEvents.estimatedCostUsdMicros}), 0)`),
           aiUsageEvents.meetingId
         )
-        .limit(50),
+        .limit(MEETING_LIMIT + 1),
       db
         .select({ id: aiUsageEvents.id })
         .from(aiUsageEvents)
@@ -428,7 +464,7 @@ export async function getOwnerUsageSummary(
         .limit(1),
     ]);
 
-  const meetingsBreakdown: MeetingUsageSummaryRow[] = meetingRows.map((row) => {
+  const meetingsBreakdown: MeetingUsageSummaryRow[] = meetingRows.slice(0, MEETING_LIMIT).map((row) => {
     const count = toSafeNumber(row.eventCount);
     return {
       meetingId: row.meetingId,
@@ -437,6 +473,7 @@ export async function getOwnerUsageSummary(
       eventCount: count,
       succeededCount: toSafeNumber(row.succeededCount),
       failedCount: toSafeNumber(row.failedCount),
+      retryCount: toSafeNumber(row.retryCount),
       promptTokens: toSafeNumber(row.promptTokens),
       completionTokens: toSafeNumber(row.completionTokens),
       totalTokens: toSafeNumber(row.totalTokens),
@@ -455,6 +492,7 @@ export async function getOwnerUsageSummary(
     byPipeline,
     byModel,
     meetings: meetingsBreakdown,
+    meetingsTruncated: meetingRows.length > MEETING_LIMIT,
   };
 }
 
@@ -493,6 +531,7 @@ export async function getOwnerUsageByMeeting(
         latencyMs: aiUsageEvents.latencyMs,
         estimatedCostUsdMicros: aiUsageEvents.estimatedCostUsdMicros,
         status: aiUsageEvents.status,
+        retryCount: aiUsageEvents.retryCount,
         createdAt: aiUsageEvents.createdAt,
       })
       .from(aiUsageEvents)
@@ -520,7 +559,7 @@ export async function getOwnerUsageByMeeting(
 
 export async function exportOwnerUsageCsv(
   userId: string,
-  range: { from?: string | null; to?: string | null } = {}
+  range: z.infer<typeof usageCsvInputSchema> = {}
 ) {
   const whereClause = buildUsageFilterConditions(userId, range);
 
@@ -536,6 +575,7 @@ export async function exportOwnerUsageCsv(
       latencyMs: aiUsageEvents.latencyMs,
       estimatedCostUsdMicros: aiUsageEvents.estimatedCostUsdMicros,
       status: aiUsageEvents.status,
+      retryCount: aiUsageEvents.retryCount,
     })
     .from(aiUsageEvents)
     .where(whereClause)
@@ -547,7 +587,7 @@ export async function exportOwnerUsageCsv(
 
   return {
     csv: buildUsageCsv(limitedRows),
-    filename: buildUsageCsvFilename(range.from, range.to),
+    filename: buildUsageCsvFilename(range.from, range.to, new Date(), range),
     rowCount: limitedRows.length,
     truncated,
   };

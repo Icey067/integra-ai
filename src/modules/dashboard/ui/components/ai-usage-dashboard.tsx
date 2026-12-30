@@ -196,7 +196,11 @@ export const AiUsageDashboard = () => {
 
   const handleExport = () => {
     if (isRangeReversed) return;
-    exportCsv.mutate(queryInput);
+    exportCsv.mutate({
+      ...queryInput,
+      localFrom: selectedRange?.from ? format(selectedRange.from, "yyyy-MM-dd") : undefined,
+      localTo: selectedRange?.to ? format(selectedRange.to, "yyyy-MM-dd") : undefined,
+    });
   };
 
   const data = usageQuery.data;
@@ -506,8 +510,8 @@ export const AiUsageDashboard = () => {
                     {totals.unknownPricingEventsCount === 1
                       ? "operation used"
                       : "operations used"}{" "}
-                    a model without configured pricing and defaulted to $0.00
-                    estimated cost.
+                    a model without configured pricing. These operations are
+                    excluded from the cost estimate.
                   </p>
                 )}
                 {totals.missingUsageEventsCount > 0 && (
@@ -516,8 +520,8 @@ export const AiUsageDashboard = () => {
                     {totals.missingUsageEventsCount === 1
                       ? "operation did"
                       : "operations did"}{" "}
-                    not include provider token counts (such as failed calls) and
-                    is omitted from token totals rather than recorded as zero.
+                    not include provider token counts and are excluded from
+                    token and cost totals.
                   </p>
                 )}
               </AlertDescription>
@@ -554,7 +558,9 @@ export const AiUsageDashboard = () => {
               </CardHeader>
               <CardContent>
                 <div className="text-2xl font-semibold tabular-nums">
-                  {formatUsdMicros(totals.estimatedCostUsdMicros)}
+                  {totals.pricedEventsCount
+                    ? formatUsdMicros(totals.estimatedCostUsdMicros)
+                    : "Unavailable"}
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">
                   Estimate based on standard OpenAI rates
@@ -594,7 +600,8 @@ export const AiUsageDashboard = () => {
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground tabular-nums">
                   {totals.succeededCount} succeeded · {totals.failedCount}{" "}
-                  failed ({formatSuccessRate(totals.succeededCount, totals.eventCount)})
+                  failed ({formatSuccessRate(totals.succeededCount, totals.eventCount)}) ·{" "}
+                  {totals.retryCount} retries
                 </p>
               </CardContent>
             </Card>
@@ -707,6 +714,7 @@ export const AiUsageDashboard = () => {
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground tabular-nums">
                         <span>{formatTokenCount(row.totalTokens)} tokens</span>
                         <span>{formatLatencyMs(row.avgLatencyMs)}</span>
+                        <span>{row.retryCount} retries</span>
                         <span className="font-medium text-foreground">
                           {formatUsdMicros(row.estimatedCostUsdMicros)}
                         </span>
@@ -838,6 +846,7 @@ export const AiUsageDashboard = () => {
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground tabular-nums">
                         <span>{formatTokenCount(row.totalTokens)} tokens</span>
                         <span>{row.eventCount} ops</span>
+                        <span>{row.retryCount} retries</span>
                         <span className="font-medium text-foreground">
                           {formatUsdMicros(row.estimatedCostUsdMicros)}
                         </span>
@@ -857,6 +866,12 @@ export const AiUsageDashboard = () => {
               <CardDescription>
                 Token consumption, estimated cost, latency, and operation status
                 for your meetings
+                {data.meetingsTruncated && (
+                  <span className="mt-1 block" role="status">
+                    Showing the {data.meetings.length} most recently active entries.
+                    Totals include all meetings in the selected range.
+                  </span>
+                )}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -869,6 +884,7 @@ export const AiUsageDashboard = () => {
                     <TableHead className="text-right">Total</TableHead>
                     <TableHead className="text-right">Est. cost</TableHead>
                     <TableHead className="text-right">Avg latency</TableHead>
+                    <TableHead className="text-right">Retries</TableHead>
                     <TableHead className="text-right">Status</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -903,6 +919,9 @@ export const AiUsageDashboard = () => {
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {formatLatencyMs(row.avgLatencyMs)}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {row.retryCount}
                       </TableCell>
                       <TableCell className="text-right">
                         <Badge

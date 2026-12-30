@@ -933,6 +933,7 @@ export const aiUsageEvents = pgTable(
     estimatedCostUsdMicros: bigint("estimated_cost_usd_micros", {
       mode: "number",
     }),
+    retryCount: integer("retry_count").notNull().default(0),
     status: aiUsageStatus("status").notNull(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
@@ -960,6 +961,10 @@ export const aiUsageEvents = pgTable(
     check(
       "ai_usage_events_latency_non_negative",
       sql`${table.latencyMs} >= 0`
+    ),
+    check(
+      "ai_usage_events_retry_count_non_negative",
+      sql`${table.retryCount} >= 0`
     ),
     check(
       "ai_usage_events_cost_non_negative",

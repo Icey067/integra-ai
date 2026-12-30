@@ -32,6 +32,7 @@ interface StoredUsageEvent {
   completionTokens: number | null;
   totalTokens: number | null;
   latencyMs: number;
+  retryCount?: number;
   estimatedCostUsdMicros: number | null;
   status: "succeeded" | "failed";
   createdAt: Date;
@@ -105,6 +106,8 @@ function createInMemoryUsageDb(seed: {
       eventCount: String(list.length),
       succeededCount: String(succeededCount),
       failedCount: String(failedCount),
+      retryCount: String(list.reduce((sum, e) => sum + (e.retryCount ?? 0), 0)),
+      pricedEventsCount: String(list.filter((e) => e.estimatedCostUsdMicros !== null).length),
       missingUsageEventsCount: String(missingUsageCount),
     };
   }
@@ -164,6 +167,7 @@ function createInMemoryUsageDb(seed: {
             e.latencyMs,
             e.estimatedCostUsdMicros,
             e.status,
+            e.retryCount ?? 0,
             toPgTs(e.createdAt),
           ]),
         };
@@ -181,6 +185,7 @@ function createInMemoryUsageDb(seed: {
           e.latencyMs,
           e.estimatedCostUsdMicros,
           e.status,
+          e.retryCount ?? 0,
         ]),
       };
     }
@@ -202,6 +207,7 @@ function createInMemoryUsageDb(seed: {
             pipeline,
             s.eventCount,
             s.succeededCount,
+            s.retryCount,
             s.failedCount,
             s.promptTokens,
             s.completionTokens,
@@ -233,8 +239,10 @@ function createInMemoryUsageDb(seed: {
         )
         .map(({ model, s }) => [
           model,
+          s.pricedEventsCount,
           s.eventCount,
           s.succeededCount,
+          s.retryCount,
           s.failedCount,
           s.promptTokens,
           s.completionTokens,
@@ -288,6 +296,7 @@ function createInMemoryUsageDb(seed: {
           meetingStatus,
           s.eventCount,
           s.succeededCount,
+          s.retryCount,
           s.failedCount,
           s.promptTokens,
           s.completionTokens,
@@ -295,7 +304,7 @@ function createInMemoryUsageDb(seed: {
           s.estimatedCostUsdMicros,
           s.avgLatencyMs,
           toPgTs(maxCreated),
-        ]);
+        ]).slice(0, Number(params.at(-1)));
       return { rows };
     }
 
@@ -313,6 +322,7 @@ function createInMemoryUsageDb(seed: {
             s.avgLatencyMs,
             s.eventCount,
             s.succeededCount,
+            s.retryCount,
             s.failedCount,
             s.missingUsageEventsCount,
           ],
@@ -367,6 +377,7 @@ describe("ai_usage_events migration and schema alignment (#364)", () => {
       /CREATE INDEX "ai_usage_events_meeting_pipeline_idx"\s+ON "ai_usage_events" \("meeting_id", "pipeline"\);/i
     );
     assert.match(sql, /CHECK \("latency_ms" >= 0\)/i);
+    assert.match(sql, /CHECK \("retry_count" >= 0\)/i);
     assert.match(sql, /"estimated_cost_usd_micros" bigint/i);
 
     assert.match(schema, /ai_usage_events/);
@@ -421,7 +432,7 @@ describe("dashboard AI usage router aggregation, owner isolation, and CSV export
       });
     }
 
-    const fakeDb = createInMemoryUsageDb({
+    const seed: Parameters<typeof createInMemoryUsageDb>[0] = {
       meetings: [
         { id: "mtg_a1", userId: "user_a", name: "Roadmap Sync", status: "completed" },
         { id: "mtg_a2", userId: "user_a", name: "Design Review", status: "completed" },
@@ -438,6 +449,7 @@ describe("dashboard AI usage router aggregation, owner isolation, and CSV export
           completionTokens: 500,
           totalTokens: 2_500,
           latencyMs: 1_200,
+          retryCount: 1,
           estimatedCostUsdMicros: 10_000,
           status: "succeeded",
           createdAt: new Date("2026-12-10T10:00:00.000Z"),
@@ -499,7 +511,8 @@ describe("dashboard AI usage router aggregation, owner isolation, and CSV export
           createdAt: new Date("2026-12-10T10:00:00.000Z"),
         },
       ],
-    });
+    };
+    const fakeDb = createInMemoryUsageDb(seed);
 
     const trpc = initTRPC
       .context<{ auth: { user: { id: string } } | null }>()
@@ -559,6 +572,10 @@ describe("dashboard AI usage router aggregation, owner isolation, and CSV export
     assert.strictEqual(summaryA.totals.eventCount, 4);
     assert.strictEqual(summaryA.totals.succeededCount, 3);
     assert.strictEqual(summaryA.totals.failedCount, 1);
+    assert.strictEqual(summaryA.totals.retryCount, 1);
+    assert.strictEqual(summaryA.totals.pricedEventsCount, 2);
+    assert.strictEqual(summaryA.meetingsTruncated, false);
+    assert.strictEqual(summaryA.meetings.find((row: { meetingId: string }) => row.meetingId === "mtg_a1").retryCount, 1);
     assert.strictEqual(summaryA.totals.promptTokens, 3_500);
     assert.strictEqual(summaryA.totals.completionTokens, 800);
     assert.strictEqual(summaryA.totals.totalTokens, 4_300);
@@ -611,6 +628,8 @@ describe("dashboard AI usage router aggregation, owner isolation, and CSV export
     assert.strictEqual(meetingA1.meeting.name, "Roadmap Sync");
     assert.strictEqual(meetingA1.totals.eventCount, 2);
     assert.strictEqual(meetingA1.events.length, 2);
+    assert.strictEqual(meetingA1.totals.retryCount, 1);
+    assert.strictEqual(meetingA1.events[1].retryCount, 1);
 
     // Owner-scoped & date-filtered CSV export
     const csvA = await callerA.exportUsageCsv({
@@ -621,5 +640,24 @@ describe("dashboard AI usage router aggregation, owner isolation, and CSV export
     assert.ok(!csvA.csv.includes("mtg_b1"));
     assert.ok(csvA.csv.includes("mtg_a1"));
     assert.ok(csvA.csv.includes("custom-model-v1"));
+    assert.ok(csvA.csv.includes('"succeeded","1"'));
+
+    const localCsv = await callerA.exportUsageCsv({
+      from: "2026-12-10T08:00:00.000Z",
+      to: "2026-12-16T07:59:59.999Z",
+      localFrom: "2026-12-10",
+      localTo: "2026-12-15",
+    });
+    assert.strictEqual(localCsv.filename, "integra-ai-usage-2026-12-10-to-2026-12-15.csv");
+    assert.strictEqual(localCsv.csv, csvA.csv);
+
+    for (let i = 0; i < 48; i++) {
+      seed.events.push({ ...seed.events[0], id: `extra_${i}`, meetingId: `meeting_${i}` });
+    }
+    const limited = await callerA.getUsageSummary({});
+    assert.strictEqual(limited.meetingsTruncated, true);
+    assert.strictEqual(limited.meetings.length, 50);
+    assert.strictEqual(limited.totals.eventCount, 52);
+    assert.strictEqual(limited.totals.retryCount, 49);
   });
 });

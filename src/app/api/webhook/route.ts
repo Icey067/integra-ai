@@ -526,12 +526,20 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
         content: message.text || "",
       }));
 
+      // Count SDK transport attempts locally, including retries that end in an error.
+      let requests = 0;
+      const client = openaiClient.withOptions({
+        fetch: (...args) => {
+          requests++;
+          return fetch(...args);
+        },
+      });
       const askAiStartedAt = performance.now();
       let GPTResponse: Awaited<
         ReturnType<typeof openaiClient.chat.completions.create>
       >;
       try {
-        GPTResponse = await openaiClient.chat.completions.create({
+        GPTResponse = await client.chat.completions.create({
           messages: [
             { role: "system", content: instructions },
             ...(transcriptContext
@@ -552,6 +560,7 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
           userId: existingMeeting.userId,
           meetingId: existingMeeting.id,
           pipeline: "ask_ai",
+          retryCount: Math.max(0, requests - 1),
           model: openaiModels.chat,
           usage: null,
           latencyMs: performance.now() - askAiStartedAt,
@@ -561,34 +570,29 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
       }
 
       const askAiLatencyMs = performance.now() - askAiStartedAt;
-      const GPTResponseText = GPTResponse.choices[0].message.content;
-
-      if (!GPTResponseText) {
+      let delivered = false;
+      try {
+        const text = GPTResponse.choices[0]?.message.content;
+        if (!text) {
+          return NextResponse.json(
+            { error: "No response from OpenAI" },
+            { status: 502 }
+          );
+        }
+        await sendReply(text);
+        delivered = true;
+      } finally {
         await recordAiUsageEventSafe({
           userId: existingMeeting.userId,
           meetingId: existingMeeting.id,
           pipeline: "ask_ai",
+          retryCount: Math.max(0, requests - 1),
           model: GPTResponse.model || openaiModels.chat,
           usage: extractOpenAiUsage(GPTResponse.usage),
           latencyMs: askAiLatencyMs,
-          status: "failed",
+          status: delivered ? "succeeded" : "failed",
         });
-        return NextResponse.json(
-          { error: "No response from OpenAI" },
-          { status: 502 }
-        );
       }
-
-      await sendReply(GPTResponseText);
-      await recordAiUsageEventSafe({
-        userId: existingMeeting.userId,
-        meetingId: existingMeeting.id,
-        pipeline: "ask_ai",
-        model: GPTResponse.model || openaiModels.chat,
-        usage: extractOpenAiUsage(GPTResponse.usage),
-        latencyMs: askAiLatencyMs,
-        status: "succeeded",
-      });
     }
   }
 

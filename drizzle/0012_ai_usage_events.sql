@@ -21,6 +21,7 @@ CREATE TABLE "ai_usage_events" (
   "completion_tokens" integer,
   "total_tokens" integer,
   "latency_ms" integer NOT NULL,
+  "retry_count" integer NOT NULL DEFAULT 0,
   "estimated_cost_usd_micros" bigint,
   "status" "ai_usage_status" NOT NULL,
   "created_at" timestamp NOT NULL DEFAULT now(),
@@ -32,6 +33,8 @@ CREATE TABLE "ai_usage_events" (
     CHECK ("total_tokens" IS NULL OR "total_tokens" >= 0),
   CONSTRAINT "ai_usage_events_latency_non_negative"
     CHECK ("latency_ms" >= 0),
+  CONSTRAINT "ai_usage_events_retry_count_non_negative"
+    CHECK ("retry_count" >= 0),
   CONSTRAINT "ai_usage_events_cost_non_negative"
     CHECK ("estimated_cost_usd_micros" IS NULL OR "estimated_cost_usd_micros" >= 0)
 );
