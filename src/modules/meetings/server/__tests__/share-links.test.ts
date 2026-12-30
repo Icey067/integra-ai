@@ -827,6 +827,21 @@ describe("owner share procedures & public resolution lifecycle (#362)", () => {
       assert.equal(view.status, i < 60 ? "passcode_required" : "rate_limited");
     }
 
+    // Verification requests for a link without a passcode must still be bounded.
+    const unprotected = await callerA.createShareLink({
+      meetingId: "mtg_done",
+      label: "No passcode",
+      expiration: "7d",
+    });
+    for (let i = 0; i <= 5; i++) {
+      const attempt = await verifyPublicSharePasscode({
+        token: unprotected.token,
+        passcode: "unused00",
+        rateLimitBucket: "unprotected",
+      });
+      assert.equal(attempt.ok ? 200 : attempt.status, i < 5 ? 200 : 429);
+    }
+
     // Rotating arbitrary tokens must not allocate database rows.
     const keysBeforeMisses = [...rateLimitsStore.keys()];
     for (let i = 0; i <= 60; i++) {

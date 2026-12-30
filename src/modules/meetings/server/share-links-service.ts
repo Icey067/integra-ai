@@ -384,13 +384,6 @@ export async function verifyPublicSharePasscode(params: {
     return { ok: false, status: 410, error: "Share link is unavailable." };
   }
 
-  if (!row.link.passcodeHash) {
-    return {
-      ok: true,
-      cookieValue: signShareAccessCookie(tokenHash, undefined, now),
-    };
-  }
-
   const passcodeLimit = await consumePostgresRateLimit(db, {
     key: `share:passcode:${tokenHash}:${params.rateLimitBucket}`,
     windowMs: SHARE_PASSCODE_WINDOW_MS,
@@ -399,6 +392,13 @@ export async function verifyPublicSharePasscode(params: {
   });
 
   if (!passcodeLimit.allowed) return throttled;
+
+  if (!row.link.passcodeHash) {
+    return {
+      ok: true,
+      cookieValue: signShareAccessCookie(tokenHash, undefined, now),
+    };
+  }
 
   if (!verifyPasscode(params.passcode, row.link.passcodeHash)) {
     return {
