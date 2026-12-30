@@ -386,7 +386,10 @@ function sanitizePublicText(
   value: string,
   piiRedactionEnabled: boolean
 ): string {
-  const noSignedUrls = redactSignedUrlsInText(value);
+  const noSignedUrls = redactSignedUrlsInText(value).replace(
+    /\/\/[^\s"'<>()[\]]+/g,
+    "[REDACTED_URL]"
+  );
   return piiRedactionEnabled ? redactPiiText(noSignedUrls) : noSignedUrls;
 }
 

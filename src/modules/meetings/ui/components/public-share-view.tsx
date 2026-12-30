@@ -44,13 +44,7 @@ export const ShareUnavailableState = ({
   </main>
 );
 
-export const SharePasscodeForm = ({
-  token,
-  label,
-}: {
-  token: string;
-  label: string;
-}) => {
+export const SharePasscodeForm = ({ token }: { token: string }) => {
   const [passcode, setPasscode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -97,8 +91,7 @@ export const SharePasscodeForm = ({
             <CardTitle className="text-lg">Passcode required</CardTitle>
           </div>
           <CardDescription>
-            Enter the passcode to view{" "}
-            <span className="font-medium text-foreground">{label}</span>.
+            Enter the passcode to view this shared summary.
           </CardDescription>
         </CardHeader>
         <CardContent>

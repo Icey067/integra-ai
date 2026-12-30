@@ -3,7 +3,9 @@ import { readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { Pool } from "@neondatabase/serverless";
 import { initTRPC, TRPCError } from "@trpc/server";
+import { drizzle as drizzleNeon } from "drizzle-orm/neon-serverless";
 import { drizzle } from "drizzle-orm/pg-proxy";
 
 import {
@@ -20,6 +22,14 @@ import {
   verifyPasscode,
   verifyShareAccessCookie,
 } from "../share-links";
+
+import {
+  deleteExpiredShareRateLimits,
+  releasePasscodeReservation,
+  resolveShareRateLimitBucket,
+  SHARE_PASSCODE_WINDOW_MS,
+  SHARE_VIEW_WINDOW_MS,
+} from "../share-rate-limit";
 
 const load = createRequire(import.meta.url);
 
@@ -83,7 +93,7 @@ describe("share token & passcode cryptography (#362)", () => {
     );
     assert.strictEqual(
       verifyShareAccessCookie(
-        `${cookie.slice(0, -1)}0`,
+        `${cookie.slice(0, -1)}${cookie.endsWith("0") ? "1" : "0"}`,
         tokenHash,
         secret,
         new Date("2026-12-30T10:05:00.000Z")
@@ -133,6 +143,21 @@ describe("expiration & status helpers (#362)", () => {
 });
 
 describe("public payload allowlist & PII redaction (#362)", () => {
+  it("strips protocol-relative media URLs even when PII redaction is off", () => {
+    const payload = buildSanitizedPublicSharePayload({
+      meetingName: "Review",
+      summary: "See [Recording](//cdn.example.com/raw.mp4?sig=hidden) for details.",
+      shareLabel: "Recap",
+      endedAt: null,
+      includeDecisions: false,
+      includeTasks: false,
+      decisions: [],
+      tasks: [],
+      piiRedactionEnabled: false,
+    });
+    assert.equal(payload.summary, "See [Recording]([REDACTED_URL]) for details.");
+  });
+
   it("redacts PII and signed URLs across all shared fields and omits disabled sections", () => {
     const payload = buildSanitizedPublicSharePayload({
       meetingName: "Sync with alice@example.com",
@@ -202,6 +227,55 @@ describe("meeting_share_links migration alignment (#362)", () => {
   });
 });
 
+describe("share rate limits (#362)", () => {
+  it("uses only a single trusted proxy IP for client isolation", (t) => {
+    const previous = process.env.TRUST_PROXY_HEADERS;
+    t.after(() => {
+      if (previous === undefined) delete process.env.TRUST_PROXY_HEADERS;
+      else process.env.TRUST_PROXY_HEADERS = previous;
+    });
+    const first = new Headers({ "x-real-ip": "192.0.2.1" });
+    const second = new Headers({ "x-forwarded-for": "192.0.2.2" });
+    process.env.TRUST_PROXY_HEADERS = "false";
+    assert.equal(resolveShareRateLimitBucket(first), "shared");
+    assert.equal(resolveShareRateLimitBucket(second), "shared");
+
+    process.env.TRUST_PROXY_HEADERS = "true";
+    assert.notEqual(resolveShareRateLimitBucket(first), "shared");
+    assert.notEqual(resolveShareRateLimitBucket(first), resolveShareRateLimitBucket(second));
+    assert.equal(
+      resolveShareRateLimitBucket(new Headers({ "x-forwarded-for": "192.0.2.1, 192.0.2.2" })),
+      "shared"
+    );
+  });
+
+  it("scopes cleanup to expired share windows and late releases to their original window", async () => {
+    const now = 2_000_000;
+    const pool = new Pool({ connectionString: "postgresql://test:test@example.invalid/test" });
+    Object.assign(pool, {
+      query: async ({ text }: { text: string }, params: unknown[]) => {
+        if (text.startsWith("delete")) {
+          assert.match(text, /delete from "rate_limit" where/);
+          assert.deepEqual(params, [
+            "share:view:%", now - SHARE_VIEW_WINDOW_MS,
+            "share:passcode:%", now - SHARE_PASSCODE_WINDOW_MS,
+          ]);
+        } else {
+          assert.match(text, /"rate_limit"."key" = .*"rate_limit"."last_request" = .*"rate_limit"."count" >/);
+          assert.deepEqual(params, ["share:passcode:link:client", now, 0]);
+        }
+        return { rows: [] };
+      },
+    });
+    const fakeDb = drizzleNeon(pool);
+    await deleteExpiredShareRateLimits(fakeDb, now);
+    await releasePasscodeReservation(fakeDb, {
+      key: "share:passcode:link:client",
+      windowStart: now,
+    });
+  });
+});
+
 describe("owner share procedures & public resolution lifecycle (#362)", () => {
   it("enforces auth, owner isolation, passcode verification, revocation, rate limits, and view counting", async (t) => {
     function mockModule(resolvedPath: string, exportsObj: unknown) {
@@ -268,6 +342,7 @@ describe("owner share procedures & public resolution lifecycle (#362)", () => {
       { count: number; lastRequest: number }
     >();
     const piiRedactionEnabled = true;
+    let deletionStatus: string | null = null;
 
     const toPgTs = (d: Date | null) =>
       d ? d.toISOString().replace("T", " ").replace("Z", "") : null;
@@ -284,14 +359,23 @@ describe("owner share procedures & public resolution lifecycle (#362)", () => {
           : 60_000;
         if (!existing || existing.lastRequest <= nowMs - windowMs) {
           rateLimitsStore.set(key, { count: 1, lastRequest: nowMs });
-          return { rows: [[1]] };
+          return { rows: [[1, nowMs]] };
         }
         existing.count += 1;
-        return { rows: [[existing.count]] };
+        return { rows: [[existing.count, existing.lastRequest]] };
+      }
+
+      if (normalized.startsWith('update "rate_limit"')) {
+        const [key, windowStart] = params;
+        const row = rateLimitsStore.get(String(key));
+        if (row && row.lastRequest === windowStart && row.count > 0) {
+          row.count--;
+        }
+        return { rows: [] };
       }
 
       if (normalized.includes('from "meeting_deletion_requests"')) {
-        return { rows: [] };
+        return { rows: deletionStatus && params.includes(deletionStatus) ? [["del"]] : [] };
       }
 
       if (normalized.includes('from "pii_redaction_preferences"')) {
@@ -596,7 +680,7 @@ describe("owner share procedures & public resolution lifecycle (#362)", () => {
     // Create passcode-protected link
     const created = await callerA.createShareLink({
       meetingId: "mtg_done",
-      label: "Client Recap",
+      label: "Client Recap for alice@example.com",
       expiration: "24h",
       passcode: "team2026",
       includeDecisions: true,
@@ -618,11 +702,26 @@ describe("owner share procedures & public resolution lifecycle (#362)", () => {
       token: created.token,
       rateLimitBucket: "client1",
     });
-    assert.deepStrictEqual(challenge, {
-      status: "passcode_required",
-      label: "Client Recap",
-    });
+    assert.deepStrictEqual(challenge, { status: "passcode_required" });
     assert.strictEqual(shareLinksStore[0].viewCount, 0);
+
+    // A retained meeting with an incomplete deletion must fail closed.
+    deletionStatus = "partial_failure";
+    assert.deepEqual(await resolvePublicShareLink({
+      token: created.token,
+      rateLimitBucket: "client1",
+    }), { status: "unavailable", httpStatus: 410 });
+    assert.equal((await verifyPublicSharePasscode({
+      token: created.token,
+      passcode: "team2026",
+      rateLimitBucket: "client1",
+    })).status, 410);
+    await assert.rejects(callerA.createShareLink({
+      meetingId: "mtg_done",
+      label: "Blocked",
+      expiration: "7d",
+    }), { code: "BAD_REQUEST" });
+    deletionStatus = "cancelled";
 
     // Wrong passcode rejected
     const badPass = await verifyPublicSharePasscode({
@@ -640,6 +739,17 @@ describe("owner share procedures & public resolution lifecycle (#362)", () => {
       rateLimitBucket: "client1",
     });
     assert.strictEqual(goodPass.ok, true);
+
+    for (let i = 0; i < 5; i++) {
+      const repeated = await verifyPublicSharePasscode({
+        token: created.token,
+        passcode: "team2026",
+        rateLimitBucket: "client1",
+      });
+      assert.equal(repeated.ok, true);
+    }
+    const passcodeKey = `share:passcode:${hashShareToken(created.token)}:client1`;
+    assert.equal(rateLimitsStore.get(passcodeKey)?.count, 1);
 
     // Authorized public view increments viewCount & applies PII redaction
     const viewed = await resolvePublicShareLink({
@@ -684,14 +794,15 @@ describe("owner share procedures & public resolution lifecycle (#362)", () => {
       includeDecisions: false,
       includeTasks: false,
     });
-    for (let i = 0; i < 5; i++) {
-      const attempt = await verifyPublicSharePasscode({
+    const guesses = await Promise.all(
+      Array.from({ length: 6 }, () => verifyPublicSharePasscode({
         token: openLink.token,
         passcode: "wrong000",
         rateLimitBucket: "attacker",
-      });
-      assert.strictEqual(attempt.status, 401);
-    }
+      }))
+    );
+    assert.equal(guesses.filter((attempt) => attempt.status === 401).length, 5);
+    assert.equal(guesses.filter((attempt) => attempt.status === 429).length, 1);
     const throttled = await verifyPublicSharePasscode({
       token: openLink.token,
       passcode: "pass1234",
@@ -699,6 +810,41 @@ describe("owner share procedures & public resolution lifecycle (#362)", () => {
     });
     assert.strictEqual(throttled.ok, false);
     assert.strictEqual(throttled.status, 429);
+
+    // A different client can still verify the same link.
+    const otherClient = await verifyPublicSharePasscode({
+      token: openLink.token,
+      passcode: "pass1234",
+      rateLimitBucket: "recipient",
+    });
+    assert.equal(otherClient.ok, true);
+
+    for (let i = 0; i <= 60; i++) {
+      const view = await resolvePublicShareLink({
+        token: openLink.token,
+        rateLimitBucket: "viewer",
+      });
+      assert.equal(view.status, i < 60 ? "passcode_required" : "rate_limited");
+    }
+
+    // Rotating arbitrary tokens must not allocate database rows.
+    const keysBeforeMisses = [...rateLimitsStore.keys()];
+    for (let i = 0; i <= 60; i++) {
+      const view = await resolvePublicShareLink({
+        token: generateShareToken(),
+        rateLimitBucket: "unknown-viewer",
+      });
+      assert.equal(view.status, i < 60 ? "unavailable" : "rate_limited");
+    }
+    for (let i = 0; i <= 5; i++) {
+      const attempt = await verifyPublicSharePasscode({
+        token: generateShareToken(),
+        passcode: "wrong000",
+        rateLimitBucket: "unknown-verifier",
+      });
+      assert.equal(attempt.status, i < 5 ? 404 : 429);
+    }
+    assert.deepEqual([...rateLimitsStore.keys()], keysBeforeMisses);
 
     // Helper sanity check
     assert.strictEqual(

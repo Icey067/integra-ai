@@ -46,7 +46,7 @@ export default async function PublicSharePage({
   }
 
   if (resolution.status === "passcode_required") {
-    return <SharePasscodeForm token={token} label={resolution.label} />;
+    return <SharePasscodeForm token={token} />;
   }
 
   return <PublicShareView data={resolution.payload} />;

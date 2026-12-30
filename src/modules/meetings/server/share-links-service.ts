@@ -28,7 +28,9 @@ import {
   type ShareExpirationPreset,
 } from "./share-links";
 import {
+  allowUnknownShareToken,
   consumePostgresRateLimit,
+  releasePasscodeReservation,
   SHARE_PASSCODE_MAX_ATTEMPTS,
   SHARE_PASSCODE_WINDOW_MS,
   SHARE_VIEW_MAX_REQUESTS,
@@ -43,7 +45,11 @@ async function hasActiveMeetingDeletion(meetingId: string): Promise<boolean> {
       and(
         eq(meetingDeletionRequests.targetMeetingId, meetingId),
         eq(meetingDeletionRequests.scope, "meeting"),
-        inArray(meetingDeletionRequests.status, ["pending", "in_progress"])
+        inArray(meetingDeletionRequests.status, [
+          "pending",
+          "in_progress",
+          "partial_failure",
+        ])
       )
     )
     .limit(1);
@@ -194,7 +200,7 @@ export async function revokeOwnerShareLink(
 export type PublicShareResolution =
   | { status: "unavailable"; httpStatus: 404 | 410 }
   | { status: "rate_limited" }
-  | { status: "passcode_required"; label: string }
+  | { status: "passcode_required" }
   | { status: "ok"; payload: SanitizedPublicSharePayload };
 
 export async function resolvePublicShareLink(params: {
@@ -203,22 +209,14 @@ export async function resolvePublicShareLink(params: {
   accessCookieValue?: string | null;
   now?: Date;
 }): Promise<PublicShareResolution> {
-  if (!isValidShareTokenFormat(params.token)) {
-    return { status: "unavailable", httpStatus: 404 };
-  }
+  const now = params.now ?? new Date();
+  const unavailable = () =>
+    allowUnknownShareToken("view", params.rateLimitBucket, now.getTime())
+      ? ({ status: "unavailable", httpStatus: 404 } as const)
+      : ({ status: "rate_limited" } as const);
+  if (!isValidShareTokenFormat(params.token)) return unavailable();
 
   const tokenHash = hashShareToken(params.token);
-  const viewLimit = await consumePostgresRateLimit(db, {
-    key: `share:view:${tokenHash}:${params.rateLimitBucket}`,
-    windowMs: SHARE_VIEW_WINDOW_MS,
-    maxRequests: SHARE_VIEW_MAX_REQUESTS,
-    nowMs: params.now?.getTime(),
-  });
-
-  if (!viewLimit.allowed) {
-    return { status: "rate_limited" };
-  }
-
   const [row] = await db
     .select({
       link: meetingShareLinks,
@@ -237,11 +235,17 @@ export async function resolvePublicShareLink(params: {
     .where(eq(meetingShareLinks.tokenHash, tokenHash))
     .limit(1);
 
-  if (!row) {
-    return { status: "unavailable", httpStatus: 404 };
-  }
+  if (!row) return unavailable();
 
-  const now = params.now ?? new Date();
+  const viewLimit = await consumePostgresRateLimit(db, {
+    key: `share:view:${tokenHash}:${params.rateLimitBucket}`,
+    windowMs: SHARE_VIEW_WINDOW_MS,
+    maxRequests: SHARE_VIEW_MAX_REQUESTS,
+    nowMs: now.getTime(),
+  });
+
+  if (!viewLimit.allowed) return { status: "rate_limited" };
+
   const linkStatus = getShareLinkStatus(row.link, now);
   if (linkStatus !== "active") {
     return { status: "unavailable", httpStatus: 410 };
@@ -265,10 +269,7 @@ export async function resolvePublicShareLink(params: {
       now
     );
     if (!cookieValid) {
-      return {
-        status: "passcode_required",
-        label: row.link.label,
-      };
+      return { status: "passcode_required" };
     }
   }
 
@@ -339,28 +340,19 @@ export async function verifyPublicSharePasscode(params: {
   | { ok: true; cookieValue: string }
   | { ok: false; status: 401 | 404 | 410 | 429; error: string }
 > {
-  if (!isValidShareTokenFormat(params.token)) {
-    return { ok: false, status: 404, error: "Share link is unavailable." };
-  }
+  const now = params.now ?? new Date();
+  const throttled = {
+    ok: false,
+    status: 429,
+    error: "Too many passcode attempts. Please try again later.",
+  } as const;
+  const unavailable = () =>
+    allowUnknownShareToken("passcode", params.rateLimitBucket, now.getTime())
+      ? ({ ok: false, status: 404, error: "Share link is unavailable." } as const)
+      : throttled;
+  if (!isValidShareTokenFormat(params.token)) return unavailable();
 
   const tokenHash = hashShareToken(params.token);
-  const now = params.now ?? new Date();
-
-  const passcodeLimit = await consumePostgresRateLimit(db, {
-    key: `share:passcode:${tokenHash}:${params.rateLimitBucket}`,
-    windowMs: SHARE_PASSCODE_WINDOW_MS,
-    maxRequests: SHARE_PASSCODE_MAX_ATTEMPTS,
-    nowMs: now.getTime(),
-  });
-
-  if (!passcodeLimit.allowed) {
-    return {
-      ok: false,
-      status: 429,
-      error: "Too many passcode attempts. Please try again later.",
-    };
-  }
-
   const [row] = await db
     .select({
       link: meetingShareLinks,
@@ -376,9 +368,7 @@ export async function verifyPublicSharePasscode(params: {
     .where(eq(meetingShareLinks.tokenHash, tokenHash))
     .limit(1);
 
-  if (!row) {
-    return { ok: false, status: 404, error: "Share link is unavailable." };
-  }
+  if (!row) return unavailable();
 
   if (getShareLinkStatus(row.link, now) !== "active") {
     return { ok: false, status: 410, error: "Share link is unavailable." };
@@ -401,6 +391,15 @@ export async function verifyPublicSharePasscode(params: {
     };
   }
 
+  const passcodeLimit = await consumePostgresRateLimit(db, {
+    key: `share:passcode:${tokenHash}:${params.rateLimitBucket}`,
+    windowMs: SHARE_PASSCODE_WINDOW_MS,
+    maxRequests: SHARE_PASSCODE_MAX_ATTEMPTS,
+    nowMs: now.getTime(),
+  });
+
+  if (!passcodeLimit.allowed) return throttled;
+
   if (!verifyPasscode(params.passcode, row.link.passcodeHash)) {
     return {
       ok: false,
@@ -409,6 +408,7 @@ export async function verifyPublicSharePasscode(params: {
     };
   }
 
+  await releasePasscodeReservation(db, passcodeLimit);
   return {
     ok: true,
     cookieValue: signShareAccessCookie(tokenHash, undefined, now),

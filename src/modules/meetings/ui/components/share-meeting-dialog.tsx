@@ -45,6 +45,7 @@ import type { ShareExpirationPreset } from "../../server/share-links";
 interface ShareMeetingDialogProps {
   meetingId: string;
   meetingName: string;
+  redacted: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
@@ -62,6 +63,7 @@ const EXPIRATION_OPTIONS: ReadonlyArray<{
 export const ShareMeetingDialog = ({
   meetingId,
   meetingName,
+  redacted,
   open,
   onOpenChange,
 }: ShareMeetingDialogProps) => {
@@ -121,6 +123,7 @@ export const ShareMeetingDialog = ({
   );
 
   const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && createShareLink.isPending) return;
     if (!nextOpen) {
       setCreatedShareUrl(null);
       setCopied(false);
@@ -131,6 +134,7 @@ export const ShareMeetingDialog = ({
 
   const handleCreate = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (redacted || createShareLink.isPending) return;
     const trimmedLabel = label.trim();
     if (!trimmedLabel) {
       toast.error("Please enter a label for this share link.");
@@ -176,14 +180,17 @@ export const ShareMeetingDialog = ({
     <>
       <RevokeConfirmation />
       <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">
+        <DialogContent
+          className="sm:max-w-xl max-h-[90vh] overflow-y-auto"
+          showCloseButton={!createShareLink.isPending}
+        >
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Link2Icon className="size-4" aria-hidden="true" />
               Share meeting summary
             </DialogTitle>
             <DialogDescription>
-              Create a revocable read-only summary link for{" "}
+              Manage share links for{" "}
               <span className="font-medium text-foreground">{meetingName}</span>.
               Recordings and raw transcripts are never shared externally.
             </DialogDescription>
@@ -223,7 +230,16 @@ export const ShareMeetingDialog = ({
             </Alert>
           )}
 
-          <form onSubmit={handleCreate} className="space-y-4 rounded-lg border p-4">
+          {redacted && (
+            <p className="text-sm text-muted-foreground">
+              This meeting was redacted. You can still revoke existing links.
+            </p>
+          )}
+          <form
+            hidden={redacted}
+            onSubmit={handleCreate}
+            className="space-y-4 rounded-lg border p-4"
+          >
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="share-link-label">Link label</Label>
@@ -299,7 +315,7 @@ export const ShareMeetingDialog = ({
             </div>
 
             <div className="flex justify-end">
-              <Button type="submit" disabled={createShareLink.isPending}>
+              <Button type="submit" disabled={redacted || createShareLink.isPending}>
                 {createShareLink.isPending && (
                   <Loader2Icon
                     className="mr-1.5 size-4 animate-spin"

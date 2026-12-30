@@ -459,6 +459,7 @@ export const CompletedState = ({ data }: Props) => {
       <ShareMeetingDialog
         meetingId={data.id}
         meetingName={data.name}
+        redacted={Boolean(data.redactedAt)}
         open={shareDialogOpen}
         onOpenChange={setShareDialogOpen}
       />
@@ -750,8 +751,7 @@ export const CompletedState = ({ data }: Props) => {
                     variant="outline"
                     size="sm"
                     onClick={() => setShareDialogOpen(true)}
-                    disabled={Boolean(data.redactedAt)}
-                    aria-label="Share meeting summary"
+                    aria-label="Manage meeting share links"
                   >
                     <Share2Icon aria-hidden="true" />
                     Share

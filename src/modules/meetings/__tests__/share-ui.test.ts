@@ -53,11 +53,11 @@ describe("Public share UI components (#362)", () => {
     const passcodeHtml = renderToStaticMarkup(
       React.createElement(SharePasscodeForm, {
         token: "sample-token",
-        label: "Board recap",
       })
     );
     assert.match(passcodeHtml, /Passcode required/);
     assert.match(passcodeHtml, /Unlock summary/);
+    assert.doesNotMatch(passcodeHtml, /Board recap/);
 
     const unavailableHtml = renderToStaticMarkup(
       React.createElement(ShareUnavailableState, {})
