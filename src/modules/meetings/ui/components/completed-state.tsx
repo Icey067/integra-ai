@@ -15,6 +15,7 @@ import {
   YAxis,
 } from "recharts";
 import {
+  BarChart3Icon,
   BookOpenTextIcon,
   FileTextIcon,
   FileVideoIcon,
@@ -70,6 +71,7 @@ import {
   MediaAccessPanel,
   triggerSignedDownload,
 } from "./media-access-panel";
+import { MeetingUsagePanel } from "./meeting-usage-panel";
 import { RiskPanel } from "./risk-panel";
 
 interface Props {
@@ -99,6 +101,7 @@ const VALID_TABS = new Set([
   "decisions",
   "risks",
   "access",
+  "usage",
 ]);
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -117,7 +120,7 @@ const SHORTCUT_ITEMS: ReadonlyArray<{ keys: string; description: string }> = [
   { keys: "/", description: "Focus transcript search" },
   { keys: "[", description: "Previous transcript segment" },
   { keys: "]", description: "Next transcript segment" },
-  { keys: "1–7", description: "Switch meeting tabs" },
+  { keys: "1–8", description: "Switch meeting tabs" },
   { keys: "?", description: "Open keyboard shortcuts help" },
 ];
 
@@ -179,6 +182,7 @@ export const CompletedState = ({ data }: Props) => {
         "5": "decisions",
         "6": "risks",
         "7": "access",
+        "8": "usage",
       };
       const targetTab = tabByKey[event.key];
       if (targetTab) {
@@ -546,6 +550,11 @@ export const CompletedState = ({ data }: Props) => {
                 <ShieldCheckIcon aria-hidden="true" />
                 Access &amp; Audit
               </TabsTrigger>
+
+              <TabsTrigger value="usage" className={TAB_TRIGGER_CLASS}>
+                <BarChart3Icon aria-hidden="true" />
+                Usage &amp; Cost
+              </TabsTrigger>
             </TabsList>
 
             <ScrollBar orientation="horizontal" />
@@ -589,6 +598,10 @@ export const CompletedState = ({ data }: Props) => {
             meetingId={data.id}
             onPolicyUpdated={clearSignedRecording}
           />
+        </TabsContent>
+
+        <TabsContent value="usage">
+          <MeetingUsagePanel meetingId={data.id} />
         </TabsContent>
 
         <TabsContent value="transcript">

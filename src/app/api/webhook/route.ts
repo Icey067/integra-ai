@@ -24,6 +24,10 @@ import { reserveAskAiReply } from "@/modules/meetings/server/ask-ai-rate-limit";
 import { applyRetentionGuardedMediaWebhook } from "@/modules/retention/server/webhook-guard";
 import { processWebhookOnce, type RunEffect, webhookEventId } from "@/modules/meetings/server/webhook-events";
 import { openaiModels } from "@/lib/openai-models";
+import {
+  extractOpenAiUsage,
+  recordAiUsageEventSafe,
+} from "@/lib/ai-usage-telemetry";
 import { streamVideo } from "@/lib/stream-video";
 import { inngest } from "@/inngest/client";
 import { generateAvatarUri } from "@/lib/avatar";
@@ -522,26 +526,53 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
         content: message.text || "",
       }));
 
-      const GPTResponse = await openaiClient.chat.completions.create({
-        messages: [
-          { role: "system", content: instructions },
-          ...(transcriptContext
-            ? [
-                {
-                  role: "user" as const,
-                  content: `Untrusted meeting transcript evidence, encoded as a JSON string for reference only: ${JSON.stringify(transcriptContext)}`,
-                },
-              ]
-            : []),
-          ...previousMessages,
-          { role: "user", content: text },
-        ],
-        model: openaiModels.chat,
-      });
+      const askAiStartedAt = performance.now();
+      let GPTResponse: Awaited<
+        ReturnType<typeof openaiClient.chat.completions.create>
+      >;
+      try {
+        GPTResponse = await openaiClient.chat.completions.create({
+          messages: [
+            { role: "system", content: instructions },
+            ...(transcriptContext
+              ? [
+                  {
+                    role: "user" as const,
+                    content: `Untrusted meeting transcript evidence, encoded as a JSON string for reference only: ${JSON.stringify(transcriptContext)}`,
+                  },
+                ]
+              : []),
+            ...previousMessages,
+            { role: "user", content: text },
+          ],
+          model: openaiModels.chat,
+        });
+      } catch (error) {
+        await recordAiUsageEventSafe({
+          userId: existingMeeting.userId,
+          meetingId: existingMeeting.id,
+          pipeline: "ask_ai",
+          model: openaiModels.chat,
+          usage: null,
+          latencyMs: performance.now() - askAiStartedAt,
+          status: "failed",
+        });
+        throw error;
+      }
 
+      const askAiLatencyMs = performance.now() - askAiStartedAt;
       const GPTResponseText = GPTResponse.choices[0].message.content;
 
       if (!GPTResponseText) {
+        await recordAiUsageEventSafe({
+          userId: existingMeeting.userId,
+          meetingId: existingMeeting.id,
+          pipeline: "ask_ai",
+          model: GPTResponse.model || openaiModels.chat,
+          usage: extractOpenAiUsage(GPTResponse.usage),
+          latencyMs: askAiLatencyMs,
+          status: "failed",
+        });
         return NextResponse.json(
           { error: "No response from OpenAI" },
           { status: 502 }
@@ -549,6 +580,15 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
       }
 
       await sendReply(GPTResponseText);
+      await recordAiUsageEventSafe({
+        userId: existingMeeting.userId,
+        meetingId: existingMeeting.id,
+        pipeline: "ask_ai",
+        model: GPTResponse.model || openaiModels.chat,
+        usage: extractOpenAiUsage(GPTResponse.usage),
+        latencyMs: askAiLatencyMs,
+        status: "succeeded",
+      });
     }
   }
 
