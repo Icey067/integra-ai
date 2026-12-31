@@ -10,5 +10,7 @@ test("an unavailable share returns a private 404 with the generic share page", a
   });
   assert.equal(response.status, 404);
   assert.match(response.headers.get("cache-control"), /no-store/);
-  assert.doesNotMatch(await response.text(), /Read-only shared summary/);
+  const body = await response.text();
+  assert.match(body, /Share link unavailable/);
+  assert.doesNotMatch(body, /Read-only shared summary/);
 });

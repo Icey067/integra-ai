@@ -3,10 +3,10 @@ import { describe, it } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { ShareUnavailableState } from "../ui/components/share-unavailable-state";
 import {
   PublicShareView,
   SharePasscodeForm,
-  ShareUnavailableState,
 } from "../ui/components/public-share-view";
 
 (globalThis as { React?: typeof React }).React = React;

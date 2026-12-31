@@ -5,10 +5,10 @@ import { notFound } from "next/navigation";
 import { SHARE_COOKIE_NAME } from "@/modules/meetings/server/share-links";
 import { resolvePublicShareLink } from "@/modules/meetings/server/share-links-service";
 import { resolveShareRateLimitBucket } from "@/modules/meetings/server/share-rate-limit";
+import { ShareUnavailableState } from "@/modules/meetings/ui/components/share-unavailable-state";
 import {
   PublicShareView,
   SharePasscodeForm,
-  ShareUnavailableState,
 } from "@/modules/meetings/ui/components/public-share-view";
 
 export const dynamic = "force-dynamic";
