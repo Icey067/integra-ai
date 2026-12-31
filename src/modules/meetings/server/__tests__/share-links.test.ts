@@ -706,16 +706,18 @@ describe("owner share procedures & public resolution lifecycle (#362)", () => {
     assert.strictEqual(shareLinksStore[0].viewCount, 0);
 
     // A retained meeting with an incomplete deletion must fail closed.
-    deletionStatus = "partial_failure";
-    assert.deepEqual(await resolvePublicShareLink({
-      token: created.token,
-      rateLimitBucket: "client1",
-    }), { status: "unavailable", httpStatus: 410 });
-    assert.equal((await verifyPublicSharePasscode({
-      token: created.token,
-      passcode: "team2026",
-      rateLimitBucket: "client1",
-    })).status, 410);
+    for (const status of ["pending", "in_progress", "partial_failure"]) {
+      deletionStatus = status;
+      assert.deepEqual(await resolvePublicShareLink({
+        token: created.token,
+        rateLimitBucket: "client1",
+      }), { status: "unavailable", httpStatus: 410 });
+      assert.equal((await verifyPublicSharePasscode({
+        token: created.token,
+        passcode: "team2026",
+        rateLimitBucket: "client1",
+      })).status, 410);
+    }
     await assert.rejects(callerA.createShareLink({
       meetingId: "mtg_done",
       label: "Blocked",
@@ -772,12 +774,38 @@ describe("owner share procedures & public resolution lifecycle (#362)", () => {
       { code: "NOT_FOUND" }
     );
 
-    // Owner revoke succeeds & immediately blocks future views (even with cookie)
+    const activeLinkExpiry = shareLinksStore[0].expiresAt;
+    shareLinksStore[0].expiresAt = new Date(0);
+    assert.deepEqual(await resolvePublicShareLink({
+      token: created.token,
+      rateLimitBucket: "client1",
+      accessCookieValue: goodPass.cookieValue,
+    }), { status: "unavailable", httpStatus: 410 });
+    shareLinksStore[0].expiresAt = activeLinkExpiry;
+
+    // Redaction blocks public access and new links while preserving owner management.
+    meetingsStore[0].redactedAt = new Date();
+    assert.deepEqual(await resolvePublicShareLink({
+      token: created.token,
+      rateLimitBucket: "client1",
+      accessCookieValue: goodPass.cookieValue,
+    }), { status: "unavailable", httpStatus: 410 });
+    await assert.rejects(callerA.createShareLink({
+      meetingId: "mtg_done",
+      label: "Blocked by redaction",
+      expiration: "7d",
+    }), { code: "BAD_REQUEST" });
+    assert.equal(
+      (await callerA.listShareLinks({ meetingId: "mtg_done" }))[0]?.id,
+      created.link.id
+    );
+
     const revoked = await callerA.revokeShareLink({
       meetingId: "mtg_done",
       shareLinkId: created.link.id,
     });
     assert.strictEqual(revoked.status, "revoked");
+    meetingsStore[0].redactedAt = null;
     const afterRevoke = await resolvePublicShareLink({
       token: created.token,
       rateLimitBucket: "client1",
@@ -826,6 +854,10 @@ describe("owner share procedures & public resolution lifecycle (#362)", () => {
       });
       assert.equal(view.status, i < 60 ? "passcode_required" : "rate_limited");
     }
+    assert.equal((await resolvePublicShareLink({
+      token: openLink.token,
+      rateLimitBucket: "recipient",
+    })).status, "passcode_required");
 
     // Verification requests for a link without a passcode must still be bounded.
     const unprotected = await callerA.createShareLink({

@@ -9,8 +9,11 @@ test("an unavailable share returns a private 404 with the generic share page", a
     redirect: "manual",
   });
   assert.equal(response.status, 404);
-  assert.match(response.headers.get("cache-control"), /no-store/);
+  assert.match(response.headers.get("cache-control"), /\bprivate\b/);
+  assert.match(response.headers.get("cache-control"), /\bno-store\b/);
   const body = await response.text();
+  // Next.js can deliver the segment's fallback in the React payload.
   assert.match(body, /Share link unavailable/);
+  assert.match(body, /This share link is invalid, expired, or has been revoked\./);
   assert.doesNotMatch(body, /Read-only shared summary/);
 });
