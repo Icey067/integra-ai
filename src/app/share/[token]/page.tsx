@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { cookies, headers } from "next/headers";
+import { notFound } from "next/navigation";
 
 import { SHARE_COOKIE_NAME } from "@/modules/meetings/server/share-links";
 import { resolvePublicShareLink } from "@/modules/meetings/server/share-links-service";
@@ -42,7 +43,7 @@ export default async function PublicSharePage({
   }
 
   if (resolution.status === "unavailable") {
-    return <ShareUnavailableState />;
+    notFound();
   }
 
   if (resolution.status === "passcode_required") {
