@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import {
   aiUsageEvents,
+  meetings,
   type AiUsagePipelineValue,
   type AiUsageStatusValue,
 } from "@/db/schema";
@@ -43,6 +45,22 @@ export interface RecordAiUsageInput {
     attempt: number;
   };
   status: AiUsageStatusValue;
+}
+
+export function getAiProcessingElapsedMs(
+  requestedAtMs: number | undefined,
+  completedAtMs: number
+): number | null {
+  if (
+    requestedAtMs === undefined ||
+    !Number.isSafeInteger(requestedAtMs) ||
+    requestedAtMs < 0 ||
+    !Number.isSafeInteger(completedAtMs) ||
+    completedAtMs < requestedAtMs
+  ) {
+    return null;
+  }
+  return completedAtMs - requestedAtMs;
 }
 
 export type AiUsageEventInsert = typeof aiUsageEvents.$inferInsert;
@@ -238,6 +256,45 @@ const defaultPersistenceDeps: TelemetryPersistenceDeps = {
   },
 };
 
+async function waitForTelemetryWrite(write: Promise<unknown>, timeoutMs = 2_000) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    // Promise.race observes late rejections even after a timeout wins.
+    await Promise.race([
+      write,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new DOMException("Telemetry write timed out", "TimeoutError"));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function recordAiProcessingElapsedSafe(
+  meetingId: string,
+  ownerId: string,
+  elapsedMs: number
+) {
+  try {
+    await waitForTelemetryWrite(
+      db.update(meetings)
+        .set({ aiProcessingElapsedMs: elapsedMs })
+        .where(and(
+          eq(meetings.id, meetingId),
+          eq(meetings.userId, ownerId),
+          eq(meetings.status, "completed"),
+          isNull(meetings.aiProcessingElapsedMs)
+        ))
+        .execute()
+    );
+  } catch {
+    console.warn("[ai-usage] Meeting processing duration was not recorded");
+  }
+}
+
 /**
  * Records an AI usage event with strict error isolation.
  * Never throws, never rejects, and never logs prompts, transcripts, responses,
@@ -249,20 +306,7 @@ export async function recordAiUsageEventSafe(
 ): Promise<boolean> {
   try {
     const record = buildAiUsageEventRecord(input);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      // Promise.race observes late rejections even after a timeout wins.
-      await Promise.race([
-        deps.insertEvent(record),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            reject(new DOMException("Telemetry insert timed out", "TimeoutError"));
-          }, deps.timeoutMs ?? 2_000);
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
+    await waitForTelemetryWrite(deps.insertEvent(record), deps.timeoutMs);
     return true;
   } catch (error) {
     try {

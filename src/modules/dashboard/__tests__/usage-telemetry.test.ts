@@ -7,6 +7,12 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import { drizzle } from "drizzle-orm/pg-proxy";
 
 import { REVERSED_DATE_RANGE_MESSAGE } from "@/lib/filters";
+import {
+  buildAiUsageEventRecord,
+  getAiProcessingElapsedMs,
+  type RecordAiUsageInput,
+} from "@/lib/ai-usage-telemetry";
+import { isKnownAiModelPricing } from "@/lib/ai-pricing";
 import { formatRetryCount } from "../ui/components/usage-formatting";
 import {
   parseDateBoundary,
@@ -21,6 +27,7 @@ interface StoredMeeting {
   userId: string;
   name: string;
   status: string;
+  aiProcessingElapsedMs?: number;
 }
 
 interface StoredUsageEvent {
@@ -48,8 +55,10 @@ function createInMemoryUsageDb(seed: {
 }) {
   function filterEvents(sqlText: string, params: unknown[]) {
     const normalized = sqlText.replace(/\s+/g, " ").trim();
-    const userId = params[0] as string;
-    let idx = 1;
+    const whereParams = normalized.match(/where \(?"ai_usage_events"\."user_id" = \$(\d+)/);
+    const userIndex = whereParams ? Number(whereParams[1]) - 1 : 0;
+    const userId = params[userIndex] as string;
+    let idx = userIndex + 1;
     let meetingIdFilter: string | undefined;
     let fromDate: Date | undefined;
     let toDate: Date | undefined;
@@ -104,12 +113,16 @@ function createInMemoryUsageDb(seed: {
       totalTokens: String(totalTokens),
       estimatedCostUsdMicros: String(cost),
       avgLatencyMs: String(avgLatency),
+      totalAttemptDurationMs: String(list.reduce((acc, e) => acc + e.latencyMs, 0)),
       eventCount: String(list.length),
       succeededCount: String(succeededCount),
       failedCount: String(failedCount),
       retryCount: String(list.reduce((sum, e) => sum + (e.retryCount ?? 0), 0)),
       missingRetryEventsCount: String(list.filter((e) => e.retryCount == null).length),
       pricedEventsCount: String(list.filter((e) => e.estimatedCostUsdMicros !== null).length),
+      knownPricedEventsCount: String(list.filter((e) =>
+        isKnownAiModelPricing(e.model) && e.estimatedCostUsdMicros !== null
+      ).length),
       missingUsageEventsCount: String(missingUsageCount),
     };
   }
@@ -129,7 +142,7 @@ function createInMemoryUsageDb(seed: {
         (m) => m.id === meetingId && m.userId === userId
       );
       return {
-        rows: match ? [[match.id, match.name, match.status]] : [],
+        rows: match ? [[match.id, match.name, match.status, match.aiProcessingElapsedMs ?? null]] : [],
       };
     }
 
@@ -217,6 +230,8 @@ function createInMemoryUsageDb(seed: {
             s.totalTokens,
             s.estimatedCostUsdMicros,
             s.avgLatencyMs,
+            s.totalAttemptDurationMs,
+            s.knownPricedEventsCount,
           ];
         });
       return { rows };
@@ -260,9 +275,7 @@ function createInMemoryUsageDb(seed: {
     // Group by meeting
     if (normalized.includes('group by "ai_usage_events"."meeting_id"')) {
       const userId = params[0] as string;
-      // params[1] is meetings.user_id = userId in LEFT JOIN condition;
-      // strip it from filterEvents positional params by passing [userId, ...params.slice(2)]
-      const matching = filterEvents(sqlText, [userId, ...params.slice(2)]);
+      const matching = filterEvents(sqlText, params);
       const byMeeting = new Map<string | null, StoredUsageEvent[]>();
       for (const ev of matching) {
         const arr = byMeeting.get(ev.meetingId) ?? [];
@@ -325,6 +338,7 @@ function createInMemoryUsageDb(seed: {
             s.totalTokens,
             s.estimatedCostUsdMicros,
             s.avgLatencyMs,
+            s.totalAttemptDurationMs,
             s.eventCount,
             s.succeededCount,
             s.retryCount,
@@ -398,6 +412,13 @@ describe("ai_usage_events migration and schema alignment (#364)", () => {
 });
 
 describe("date range validation (#364)", () => {
+  it("keeps elapsed processing unknown without valid request and completion boundaries", () => {
+    assert.strictEqual(getAiProcessingElapsedMs(undefined, 4_200), null);
+    assert.strictEqual(getAiProcessingElapsedMs(5_000, 4_200), null);
+    assert.strictEqual(getAiProcessingElapsedMs(4_200, Number.NaN), null);
+    assert.strictEqual(getAiProcessingElapsedMs(4_200, 4_200), 0);
+  });
+
   it("parses inclusive date-only boundaries and rejects reversed or invalid dates", () => {
     const start = parseDateBoundary("2026-12-01", "start");
     const end = parseDateBoundary("2026-12-01", "end");
@@ -642,6 +663,7 @@ describe("dashboard AI usage router aggregation, owner isolation, and CSV export
     const meetingA1 = await callerA.getUsageByMeeting({ meetingId: "mtg_a1" });
     assert.strictEqual(meetingA1.meeting.name, "Roadmap Sync");
     assert.strictEqual(meetingA1.totals.eventCount, 2);
+    assert.strictEqual(meetingA1.meeting.aiProcessingElapsedMs, null);
     assert.strictEqual(meetingA1.events.length, 2);
     assert.strictEqual(meetingA1.totals.retryCount, 1);
     assert.strictEqual(meetingA1.events[1].retryCount, 1);
@@ -656,6 +678,7 @@ describe("dashboard AI usage router aggregation, owner isolation, and CSV export
     assert.ok(!csvA.csv.includes("mtg_b1"));
     assert.ok(csvA.csv.includes("mtg_a1"));
     assert.ok(csvA.csv.includes("custom-model-v1"));
+    assert.ok(csvA.csv.includes('"custom-model-v1","500","100","600","500","","succeeded",""'));
     assert.ok(csvA.csv.includes('"succeeded","1"'));
     assert.ok(csvA.csv.includes('"succeeded",""'));
 
@@ -667,6 +690,116 @@ describe("dashboard AI usage router aggregation, owner isolation, and CSV export
     });
     assert.strictEqual(localCsv.filename, "integra-ai-usage-2026-12-10-to-2026-12-15.csv");
     assert.strictEqual(localCsv.csv, csvA.csv);
+
+    await t.test("counts a retried summary and one extraction with separate elapsed and attempt duration", async () => {
+      const requestedAt = new Date("2026-12-21T10:00:00.000Z").getTime();
+      const aiProcessingElapsedMs = getAiProcessingElapsedMs(requestedAt, requestedAt + 4_200);
+      assert.strictEqual(aiProcessingElapsedMs, 4_200);
+      const userId = "fixture_owner";
+      const meetingId = "mtg_retried";
+      seed.meetings.push({
+        id: meetingId,
+        userId,
+        name: "Retry review fixture",
+        status: "completed",
+        aiProcessingElapsedMs,
+      });
+      const step = { runId: "fixture-run", stepId: "generate-summary" };
+      const firstAttempt: RecordAiUsageInput = {
+        userId,
+        meetingId,
+        model: "gpt-4o",
+        pipeline: "summary",
+        workflowAttempt: { ...step, attempt: 0 },
+        latencyMs: 1_000,
+        usage: { promptTokens: 400, cachedTokens: 0, completionTokens: 50, totalTokens: 450 },
+        status: "failed",
+      };
+      const successfulRetry: RecordAiUsageInput = {
+        ...firstAttempt,
+        workflowAttempt: { ...step, attempt: 1 },
+        latencyMs: 2_000,
+        usage: { promptTokens: 1_000, cachedTokens: 400, completionTokens: 200, totalTokens: 1_200 },
+        status: "succeeded",
+      };
+      const extraction: RecordAiUsageInput = {
+        userId,
+        meetingId,
+        model: "gpt-4o-mini",
+        pipeline: "tasks",
+        latencyMs: 2_000,
+        usage: { promptTokens: 1_000, cachedTokens: 0, completionTokens: 200, totalTokens: 1_200 },
+        retryCount: 0,
+        status: "succeeded",
+      };
+      const uniqueEvents = new Map<string, StoredUsageEvent>();
+      for (const [input, endedAt] of [
+        [firstAttempt, 1_000],
+        [successfulRetry, 3_200],
+        [extraction, 4_200],
+        [successfulRetry, 3_200],
+      ] as const) {
+        const row = buildAiUsageEventRecord(input);
+        assert.ok(row);
+        const id = row.id ?? "fixture-task";
+        if (!uniqueEvents.has(id)) {
+          uniqueEvents.set(id, {
+            ...row,
+            id,
+            meetingId,
+            promptTokens: row.promptTokens ?? null,
+            completionTokens: row.completionTokens ?? null,
+            totalTokens: row.totalTokens ?? null,
+            estimatedCostUsdMicros: row.estimatedCostUsdMicros ?? null,
+            createdAt: new Date(requestedAt + endedAt + 5_000),
+          });
+        }
+      }
+      seed.events.push(...uniqueEvents.values());
+
+      const owner = dashboardRouter.createCaller({ auth: { user: { id: userId } } });
+      const usage = await owner.getUsageByMeeting({ meetingId });
+      assert.strictEqual(usage.meeting.aiProcessingElapsedMs, 4_200);
+      assert.strictEqual(usage.totals.totalAttemptDurationMs, 5_000);
+      assert.strictEqual(usage.totals.avgLatencyMs, 1_667);
+      assert.strictEqual(usage.totals.totalTokens, 2_850);
+      assert.strictEqual(usage.totals.estimatedCostUsdMicros, 5_770);
+      assert.deepEqual(usage.byPipeline.map((row: {
+        pipeline: string; succeededCount: number; eventCount: number; retryCount: number;
+        totalAttemptDurationMs: number; estimatedCostUsdMicros: number;
+      }) => [
+        row.pipeline, row.succeededCount, row.eventCount, row.retryCount,
+        row.totalAttemptDurationMs, row.estimatedCostUsdMicros
+      ]), [
+        ["summary", 1, 2, 1, 3_000, 5_500],
+        ["tasks", 1, 1, 0, 2_000, 270],
+      ]);
+      assert.deepEqual(usage.events.map((row: StoredUsageEvent) => row.estimatedCostUsdMicros), [270, 4_000, 1_500]);
+      const overall = await owner.getUsageSummary({});
+      assert.deepEqual(overall.totals, usage.totals);
+      assert.deepEqual(overall.byModel, usage.byModel);
+      const csv = await owner.exportUsageCsv({});
+      assert.strictEqual(csv.rowCount, 3);
+      assert.match(csv.csv, /"0\.001500","failed","0"/);
+      assert.match(csv.csv, /"0\.004000","succeeded","1"/);
+      assert.match(csv.csv, /"0\.000270","succeeded","0"/);
+      assert.doesNotMatch(csv.csv, /ask_ai/);
+      await assert.rejects(callerA.getUsageByMeeting({ meetingId }), { code: "NOT_FOUND" });
+
+      const failed = seed.events.find((row) => row.meetingId === meetingId && row.status === "failed")!;
+      failed.promptTokens = failed.completionTokens = failed.totalTokens = null;
+      failed.estimatedCostUsdMicros = null;
+      const partial = await owner.getUsageByMeeting({ meetingId });
+      assert.strictEqual(partial.totals.totalTokens, 2_400);
+      assert.strictEqual(partial.totals.estimatedCostUsdMicros, 4_270);
+      assert.strictEqual(partial.totals.missingUsageEventsCount, 1);
+      assert.strictEqual(partial.byPipeline[0].pricedEventsCount, 1);
+      assert.strictEqual(partial.totals.retryCount, 1);
+      assert.match((await owner.exportUsageCsv({})).csv, /"1000","","failed","0"/);
+      const noEvents = await owner.getUsageByMeeting({ meetingId, from: "2026-12-22" });
+      assert.strictEqual(noEvents.totals.eventCount, 0);
+      assert.strictEqual(noEvents.meeting.aiProcessingElapsedMs, 4_200);
+    });
 
     for (let i = 0; i < 48; i++) {
       seed.events.push({ ...seed.events[0], id: `extra_${i}`, meetingId: `meeting_${i}` });

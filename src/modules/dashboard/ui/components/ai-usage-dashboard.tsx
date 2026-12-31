@@ -509,9 +509,9 @@ export const AiUsageDashboard = () => {
                   <p>
                     {totals.unknownPricingEventsCount}{" "}
                     {totals.unknownPricingEventsCount === 1
-                      ? "operation used"
-                      : "operations used"}{" "}
-                    a model without configured pricing. These operations are
+                      ? "attempt used"
+                      : "attempts used"}{" "}
+                    a model without configured pricing. These attempts are
                     excluded from the cost estimate.
                   </p>
                 )}
@@ -519,8 +519,8 @@ export const AiUsageDashboard = () => {
                   <p>
                     {totals.missingUsageEventsCount}{" "}
                     {totals.missingUsageEventsCount === 1
-                      ? "operation did"
-                      : "operations did"}{" "}
+                      ? "attempt did"
+                      : "attempts did"}{" "}
                     not include provider token counts and are excluded from
                     token and cost totals.
                   </p>
@@ -571,7 +571,7 @@ export const AiUsageDashboard = () => {
 
             <Card className="min-w-0">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardDescription>Average latency</CardDescription>
+                <CardDescription>Average attempt latency</CardDescription>
                 <GaugeIcon
                   className="size-4 text-muted-foreground"
                   aria-hidden="true"
@@ -582,14 +582,14 @@ export const AiUsageDashboard = () => {
                   {formatLatencyMs(totals.avgLatencyMs)}
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Mean provider response duration
+                  Mean recorded duration per attempt
                 </p>
               </CardContent>
             </Card>
 
             <Card className="min-w-0">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardDescription>AI operations</CardDescription>
+                <CardDescription>AI attempts</CardDescription>
                 <CheckCircle2Icon
                   className="size-4 text-muted-foreground"
                   aria-hidden="true"
@@ -709,7 +709,7 @@ export const AiUsageDashboard = () => {
                       <div className="flex items-center gap-2 font-medium">
                         <span>{row.label}</span>
                         <Badge variant="secondary" className="text-[11px]">
-                          {row.eventCount} ops
+                          {row.eventCount} attempts
                         </Badge>
                       </div>
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground tabular-nums">
@@ -784,14 +784,14 @@ export const AiUsageDashboard = () => {
                               </span>
                             </p>
                             <p className="text-muted-foreground">
-                              Operations:{" "}
+                              Attempts:{" "}
                               <span className="font-medium text-foreground tabular-nums">
                                 {item.eventCount}
                               </span>
                             </p>
                             {!item.hasKnownPricing && (
                               <p className="text-amber-600 dark:text-amber-400">
-                                Pricing unknown (estimated as $0.00)
+                                Pricing unknown
                               </p>
                             )}
                           </div>
@@ -846,7 +846,7 @@ export const AiUsageDashboard = () => {
                       </div>
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground tabular-nums">
                         <span>{formatTokenCount(row.totalTokens)} tokens</span>
-                        <span>{row.eventCount} ops</span>
+                        <span>{row.eventCount} attempts</span>
                         <span>{formatRetryCount(row)}</span>
                         <span className="font-medium text-foreground">
                           {formatUsdMicros(row.estimatedCostUsdMicros)}
@@ -935,7 +935,7 @@ export const AiUsageDashboard = () => {
                           }
                           className="tabular-nums"
                         >
-                          {row.succeededCount}/{row.eventCount} ok
+                          {row.succeededCount}/{row.eventCount} completed
                         </Badge>
                       </TableCell>
                     </TableRow>

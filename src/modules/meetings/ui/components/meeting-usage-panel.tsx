@@ -36,7 +36,6 @@ import {
   formatLatencyMs,
   formatPipelineLabel,
   formatRetryCount,
-  formatSuccessRate,
   formatTokenCount,
 } from "@/modules/dashboard/ui/components/usage-formatting";
 
@@ -98,7 +97,9 @@ export const MeetingUsagePanel = ({ meetingId }: MeetingUsagePanelProps) => {
     );
   }
 
-  const { totals, byPipeline, events } = usageQuery.data;
+  const { meeting, totals, byPipeline, events } = usageQuery.data;
+  const elapsed = meeting.aiProcessingElapsedMs;
+  const processingTime = elapsed == null ? "Unavailable" : formatLatencyMs(elapsed);
 
   if (totals.eventCount === 0) {
     return (
@@ -110,8 +111,7 @@ export const MeetingUsagePanel = ({ meetingId }: MeetingUsagePanelProps) => {
           />
           <p className="font-medium">No AI usage recorded for this meeting</p>
           <p className="max-w-md text-sm text-muted-foreground">
-            Token usage, estimated costs, and latency will appear here when AI
-            pipelines run for this meeting.
+            Elapsed automatic processing: {processingTime}
           </p>
         </CardContent>
       </Card>
@@ -178,12 +178,14 @@ export const MeetingUsagePanel = ({ meetingId }: MeetingUsagePanelProps) => {
             </p>
             {totals.missingUsageEventsCount > 0 && (
               <p className="text-xs text-muted-foreground">
-                Missing token usage for {totals.missingUsageEventsCount} operations.
+                Missing token usage for {totals.missingUsageEventsCount}{" "}
+                {totals.missingUsageEventsCount === 1 ? "attempt" : "attempts"}.
               </p>
             )}
             {totals.unknownPricingEventsCount > 0 && (
               <p className="text-xs text-muted-foreground">
-                Unknown pricing for {totals.unknownPricingEventsCount} operations.
+                Unknown pricing for {totals.unknownPricingEventsCount}{" "}
+                {totals.unknownPricingEventsCount === 1 ? "attempt" : "attempts"}.
               </p>
             )}
           </CardContent>
@@ -191,22 +193,22 @@ export const MeetingUsagePanel = ({ meetingId }: MeetingUsagePanelProps) => {
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardDescription>Average latency</CardDescription>
+            <CardDescription>Attempt duration</CardDescription>
             <GaugeIcon className="size-4 text-muted-foreground" aria-hidden="true" />
           </CardHeader>
           <CardContent>
             <div className="text-xl font-semibold tabular-nums">
-              {formatLatencyMs(totals.avgLatencyMs)}
+              {formatLatencyMs(totals.totalAttemptDurationMs)} summed
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
-              Across {totals.eventCount} operations
+              {formatLatencyMs(totals.avgLatencyMs)} average · overlapping attempts count separately
             </p>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardDescription>Operations</CardDescription>
+            <CardDescription>Recorded outcomes</CardDescription>
             <CheckCircle2Icon
               className="size-4 text-muted-foreground"
               aria-hidden="true"
@@ -214,10 +216,10 @@ export const MeetingUsagePanel = ({ meetingId }: MeetingUsagePanelProps) => {
           </CardHeader>
           <CardContent>
             <div className="text-xl font-semibold tabular-nums">
-              {totals.succeededCount}/{totals.eventCount}
+              {totals.succeededCount} completed
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
-              {formatSuccessRate(totals.succeededCount, totals.eventCount)} ·{" "}
+              {totals.eventCount} {totals.eventCount === 1 ? "attempt" : "attempts"} ·{" "}
               {formatRetryCount(totals)}
             </p>
           </CardContent>
@@ -225,22 +227,45 @@ export const MeetingUsagePanel = ({ meetingId }: MeetingUsagePanelProps) => {
       </div>
 
       <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">Elapsed automatic processing</CardTitle>
+          <CardDescription>
+            From the processing request through the workflow’s AI steps. Separately requested tasks and Ask AI have their own timings.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="text-lg font-semibold tabular-nums">
+          {processingTime}
+        </CardContent>
+      </Card>
+
+      <Card>
         <CardHeader>
           <CardTitle className="text-base">Pipeline breakdown</CardTitle>
+          {!byPipeline.some((row) => row.pipeline === "ask_ai") && (
+            <CardDescription>No Ask AI attempts recorded.</CardDescription>
+          )}
         </CardHeader>
         <CardContent className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           {byPipeline.map((row) => (
             <div key={row.pipeline} className="rounded-lg border p-3 text-xs space-y-1">
               <div className="flex items-center justify-between font-medium">
                 <span>{formatPipelineLabel(row.pipeline)}</span>
-                <Badge variant="secondary">{row.eventCount} ops</Badge>
+                <Badge variant="secondary">{row.succeededCount} completed</Badge>
               </div>
               <p className="text-muted-foreground tabular-nums">
+                {row.eventCount} {row.eventCount === 1 ? "attempt" : "attempts"} · {formatRetryCount(row)}
+              </p>
+              <p className="text-muted-foreground tabular-nums">
                 {formatTokenCount(row.totalTokens)} tokens ·{" "}
-                {formatLatencyMs(row.avgLatencyMs)} · {formatRetryCount(row)}
+                {formatLatencyMs(row.totalAttemptDurationMs)} summed
               </p>
               <p className="font-medium tabular-nums">
-                {formatUsdMicros(row.estimatedCostUsdMicros)}
+                {row.pricedEventsCount
+                  ? formatUsdMicros(row.estimatedCostUsdMicros)
+                  : "Cost unavailable"}
+                {row.pricedEventsCount > 0 && row.pricedEventsCount < row.eventCount
+                  ? " measured"
+                  : ""}
               </p>
             </div>
           ))}
@@ -251,7 +276,7 @@ export const MeetingUsagePanel = ({ meetingId }: MeetingUsagePanelProps) => {
         <CardHeader>
           <CardTitle className="text-base">AI operation log</CardTitle>
           <CardDescription>
-            Metadata-only telemetry events for this meeting
+            Individual attempts and their measured costs
           </CardDescription>
         </CardHeader>
         <CardContent>

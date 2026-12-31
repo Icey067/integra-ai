@@ -117,6 +117,7 @@ export const meetings = pgTable("meetings", {
   scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
   startedAt: timestamp("started_at"),
   endedAt: timestamp("ended_at"),
+  aiProcessingElapsedMs: bigint("ai_processing_elapsed_ms", { mode: "number" }),
   transcriptUrl: text("transcript_url"),
   recordingUrl: text("recording_url"),
   summary: text("summary"),

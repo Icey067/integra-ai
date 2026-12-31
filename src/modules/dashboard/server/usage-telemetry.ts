@@ -10,6 +10,7 @@ import {
   type AiUsageStatusValue,
 } from "@/db/schema";
 import {
+  AI_MODEL_PRICING,
   isKnownAiModelPricing,
   microsToUsdDecimalString,
 } from "@/lib/ai-pricing";
@@ -116,6 +117,7 @@ export interface UsageTotals {
   totalTokens: number;
   estimatedCostUsdMicros: number;
   avgLatencyMs: number;
+  totalAttemptDurationMs: number;
   eventCount: number;
   succeededCount: number;
   failedCount: number;
@@ -138,6 +140,8 @@ export interface PipelineUsageBreakdown {
   totalTokens: number;
   estimatedCostUsdMicros: number;
   avgLatencyMs: number;
+  totalAttemptDurationMs: number;
+  pricedEventsCount: number;
 }
 
 export interface ModelUsageBreakdown {
@@ -242,7 +246,9 @@ export function buildUsageCsv(
     completionTokens: row.completionTokens ?? "",
     totalTokens: row.totalTokens ?? "",
     latencyMs: row.latencyMs,
-    estimatedCostUsd: microsToUsdDecimalString(row.estimatedCostUsdMicros),
+    estimatedCostUsd: isKnownAiModelPricing(row.model)
+      ? microsToUsdDecimalString(row.estimatedCostUsdMicros)
+      : "",
     status: row.status,
     retryCount: row.retryCount,
   }));
@@ -301,6 +307,10 @@ function toRoundedAvg(value: unknown, count: number): number {
 }
 
 async function queryAggregates(whereClause: SQL) {
+  const knownPricing = sql`lower(trim(${aiUsageEvents.model})) in (${sql.join(
+    Object.keys(AI_MODEL_PRICING).map((model) => sql`${model}`),
+    sql`, `
+  )})`;
   const [totalsRows, pipelineRows, modelRows] = await Promise.all([
     db
       .select({
@@ -309,6 +319,7 @@ async function queryAggregates(whereClause: SQL) {
         totalTokens: sql<string>`coalesce(sum(${aiUsageEvents.totalTokens}), 0)`,
         estimatedCostUsdMicros: sql<string>`coalesce(sum(${aiUsageEvents.estimatedCostUsdMicros}), 0)`,
         avgLatencyMs: sql<string>`coalesce(avg(${aiUsageEvents.latencyMs}), 0)`,
+        totalAttemptDurationMs: sql<string>`coalesce(sum(${aiUsageEvents.latencyMs}), 0)`,
         eventCount: sql<string>`count(*)`,
         succeededCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'succeeded')`,
         retryCount: sql<string>`coalesce(sum(${aiUsageEvents.retryCount}), 0)`,
@@ -331,6 +342,8 @@ async function queryAggregates(whereClause: SQL) {
         totalTokens: sql<string>`coalesce(sum(${aiUsageEvents.totalTokens}), 0)`,
         estimatedCostUsdMicros: sql<string>`coalesce(sum(${aiUsageEvents.estimatedCostUsdMicros}), 0)`,
         avgLatencyMs: sql<string>`coalesce(avg(${aiUsageEvents.latencyMs}), 0)`,
+        totalAttemptDurationMs: sql<string>`coalesce(sum(${aiUsageEvents.latencyMs}), 0)`,
+        pricedEventsCount: sql<string>`count(${aiUsageEvents.estimatedCostUsdMicros}) filter (where ${knownPricing})`,
       })
       .from(aiUsageEvents)
       .where(whereClause)
@@ -378,6 +391,8 @@ async function queryAggregates(whereClause: SQL) {
       totalTokens: toSafeNumber(row.totalTokens),
       estimatedCostUsdMicros: toSafeNumber(row.estimatedCostUsdMicros),
       avgLatencyMs: toRoundedAvg(row.avgLatencyMs, count),
+      totalAttemptDurationMs: toSafeNumber(row.totalAttemptDurationMs),
+      pricedEventsCount: toSafeNumber(row.pricedEventsCount),
     };
   });
 
@@ -413,6 +428,7 @@ async function queryAggregates(whereClause: SQL) {
     totalTokens: toSafeNumber(rawTotals?.totalTokens),
     estimatedCostUsdMicros: toSafeNumber(rawTotals?.estimatedCostUsdMicros),
     avgLatencyMs: toRoundedAvg(rawTotals?.avgLatencyMs, eventCount),
+    totalAttemptDurationMs: toSafeNumber(rawTotals?.totalAttemptDurationMs),
     eventCount,
     succeededCount: toSafeNumber(rawTotals?.succeededCount),
     failedCount: toSafeNumber(rawTotals?.failedCount),
@@ -517,6 +533,7 @@ export async function getOwnerUsageByMeeting(
       id: meetings.id,
       name: meetings.name,
       status: meetings.status,
+      aiProcessingElapsedMs: meetings.aiProcessingElapsedMs,
     })
     .from(meetings)
     .where(and(eq(meetings.id, input.meetingId), eq(meetings.userId, userId)));
@@ -554,6 +571,9 @@ export async function getOwnerUsageByMeeting(
 
   const events: UsageEventMetadataRow[] = eventRows.map((row) => ({
     ...row,
+    estimatedCostUsdMicros: isKnownAiModelPricing(row.model)
+      ? row.estimatedCostUsdMicros
+      : null,
     createdAt:
       row.createdAt instanceof Date
         ? row.createdAt.toISOString()

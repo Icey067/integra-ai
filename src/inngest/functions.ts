@@ -13,6 +13,8 @@ import { redactPiiText, redactPiiValue } from "@/lib/pii-redaction";
 import { openaiModels } from "@/lib/openai-models";
 import {
   extractOpenAiUsage,
+  getAiProcessingElapsedMs,
+  recordAiProcessingElapsedSafe,
   recordAiUsageEventSafe,
 } from "@/lib/ai-usage-telemetry";
 import { SUMMARY_FAILURE_MESSAGE } from "@/modules/meetings/utils/summary-processing";
@@ -660,6 +662,19 @@ export const meetingsProcessing = inngest.createFunction(
       }
       return outcome;
     });
+
+    if (completedMeeting) {
+      // Inngest timestamps the request at dispatch. Memoize the end of the
+      // workflow's AI steps so retrying the telemetry write cannot extend it.
+      const elapsedMs = await step.run("measure-ai-processing-elapsed", () =>
+        getAiProcessingElapsedMs(event.ts, Date.now())
+      );
+      if (elapsedMs !== null) {
+        await step.run("record-ai-processing-elapsed", () =>
+          recordAiProcessingElapsedSafe(completedMeeting.id, completedMeeting.userId, elapsedMs)
+        );
+      }
+    }
 
     if (riskResult?.alertCreated && meetingContext) {
       await step.run("send-risk-email-notification", async () => {
