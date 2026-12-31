@@ -594,7 +594,11 @@ export const CompletedState = ({ data }: Props) => {
           />
         </TabsContent>
 
-        <TabsContent value="notes">
+        <TabsContent
+          value="notes"
+          forceMount
+          className="data-[state=inactive]:hidden"
+        >
           <MeetingNotesPanel
             meetingId={data.id}
             currentTimeMs={currentTimeMs}

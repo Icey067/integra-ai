@@ -125,6 +125,7 @@ export function MeetingNotesPanel({
       <div className="mb-5 rounded-md border p-3">
         <Textarea
           value={draft}
+          disabled={createNote.isPending}
           maxLength={MEETING_NOTE_CONTENT_MAX_LENGTH}
           onChange={(event) => setDraft(event.target.value)}
           placeholder="Write a note..."
@@ -169,6 +170,7 @@ export function MeetingNotesPanel({
                 <div>
                   <Textarea
                     value={editingContent}
+                    disabled={updateNote.isPending}
                     maxLength={MEETING_NOTE_CONTENT_MAX_LENGTH}
                     onChange={(event) => setEditingContent(event.target.value)}
                     aria-label={`Edit note ${note.id}`}
@@ -178,6 +180,7 @@ export function MeetingNotesPanel({
                       type="button"
                       variant="outline"
                       size="sm"
+                      disabled={updateNote.isPending}
                       onClick={() => setEditingId(null)}
                     >
                       Cancel

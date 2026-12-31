@@ -13,6 +13,7 @@ import { hasValidIsoCalendarDate } from "./utils/meeting-schedule";
 
 export const MEETING_NAME_MAX_LENGTH = 200;
 export const MEETING_NOTE_CONTENT_MAX_LENGTH = 2_000;
+export const MEETING_NOTE_TIMESTAMP_MAX_MS = 2_147_483_647;
 
 export const meetingNotesQuerySchema = z.object({
   meetingId: z.string().min(1),
@@ -20,7 +21,13 @@ export const meetingNotesQuerySchema = z.object({
 
 export const meetingNoteCreateSchema = z.object({
   meetingId: z.string().min(1),
-  timestampMs: z.number().int().min(0).nullable().optional(),
+  timestampMs: z
+    .number()
+    .int()
+    .min(0)
+    .max(MEETING_NOTE_TIMESTAMP_MAX_MS)
+    .nullable()
+    .optional(),
   content: z
     .string()
     .trim()
@@ -33,7 +40,13 @@ export const meetingNoteCreateSchema = z.object({
 export const meetingNoteUpdateSchema = z.object({
   id: z.string().min(1),
   meetingId: z.string().min(1),
-  timestampMs: z.number().int().min(0).nullable().optional(),
+  timestampMs: z
+    .number()
+    .int()
+    .min(0)
+    .max(MEETING_NOTE_TIMESTAMP_MAX_MS)
+    .nullable()
+    .optional(),
   content: z
     .string()
     .trim()
