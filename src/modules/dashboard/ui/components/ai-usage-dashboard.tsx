@@ -77,6 +77,7 @@ import {
 import {
   formatLatencyMs,
   formatPipelineLabel,
+  formatRetryCount,
   formatSuccessRate,
   formatTokenCount,
   triggerCsvDownload,
@@ -601,7 +602,7 @@ export const AiUsageDashboard = () => {
                 <p className="mt-1 text-xs text-muted-foreground tabular-nums">
                   {totals.succeededCount} succeeded · {totals.failedCount}{" "}
                   failed ({formatSuccessRate(totals.succeededCount, totals.eventCount)}) ·{" "}
-                  {totals.retryCount} retries
+                  {formatRetryCount(totals)}
                 </p>
               </CardContent>
             </Card>
@@ -714,7 +715,7 @@ export const AiUsageDashboard = () => {
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground tabular-nums">
                         <span>{formatTokenCount(row.totalTokens)} tokens</span>
                         <span>{formatLatencyMs(row.avgLatencyMs)}</span>
-                        <span>{row.retryCount} retries</span>
+                        <span>{formatRetryCount(row)}</span>
                         <span className="font-medium text-foreground">
                           {formatUsdMicros(row.estimatedCostUsdMicros)}
                         </span>
@@ -846,7 +847,7 @@ export const AiUsageDashboard = () => {
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground tabular-nums">
                         <span>{formatTokenCount(row.totalTokens)} tokens</span>
                         <span>{row.eventCount} ops</span>
-                        <span>{row.retryCount} retries</span>
+                        <span>{formatRetryCount(row)}</span>
                         <span className="font-medium text-foreground">
                           {formatUsdMicros(row.estimatedCostUsdMicros)}
                         </span>
@@ -921,7 +922,7 @@ export const AiUsageDashboard = () => {
                         {formatLatencyMs(row.avgLatencyMs)}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {row.retryCount}
+                        {formatRetryCount(row)}
                       </TableCell>
                       <TableCell className="text-right">
                         <Badge

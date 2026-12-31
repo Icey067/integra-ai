@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { db } from "@/db";
 import {
   aiUsageEvents,
@@ -33,8 +34,14 @@ export interface RecordAiUsageInput {
   model: string;
   usage: NormalizedProviderUsage | null | undefined;
   latencyMs: number;
-  /** Additional attempts represented by this event, excluding the initial call. */
+  /** Additional transport attempts represented by this event. */
   retryCount?: number;
+  /** Inngest execution identity, captured inside the step that called the provider. */
+  workflowAttempt?: {
+    runId: string;
+    stepId: string;
+    attempt: number;
+  };
   status: AiUsageStatusValue;
 }
 
@@ -181,8 +188,21 @@ export function buildAiUsageEventRecord(
   const model = input.model.trim() || "unknown";
   const usage = input.usage ?? null;
   const estimatedCostUsdMicros = estimateAiCostMicros(model, usage);
+  const workflow = input.workflowAttempt;
+  const attempt = parseNonNegativeSafeInt(workflow?.attempt);
+  let id: string | undefined;
+  let retryCount = workflow ? null : parseNonNegativeSafeInt(input.retryCount);
+  if (workflow?.runId && workflow.stepId && attempt !== null) {
+    // The same Inngest step attempt may execute again if its result was lost.
+    // Use an opaque row ID so retries of the write cannot inflate usage.
+    const key = JSON.stringify([userId, workflow.runId, workflow.stepId, attempt]);
+    id = `inngest-${createHash("sha256").update(key).digest("hex")}`;
+    // One row per attempt: every attempt after the initial call adds one.
+    retryCount = attempt > 0 ? 1 : 0;
+  }
 
   return {
+    ...(id ? { id } : {}),
     userId,
     meetingId,
     pipeline: input.pipeline,
@@ -191,7 +211,7 @@ export function buildAiUsageEventRecord(
     completionTokens: usage ? usage.completionTokens : null,
     totalTokens: usage ? usage.totalTokens : null,
     latencyMs: normalizeLatencyMs(input.latencyMs),
-    retryCount: input.retryCount ?? 0,
+    retryCount,
     estimatedCostUsdMicros,
     status: input.status,
   };
@@ -209,7 +229,9 @@ export interface TelemetryPersistenceDeps {
 
 const defaultPersistenceDeps: TelemetryPersistenceDeps = {
   insertEvent: async (row) => {
-    await db.insert(aiUsageEvents).values(row);
+    await db.insert(aiUsageEvents).values(row).onConflictDoNothing({
+      target: aiUsageEvents.id,
+    });
   },
   onError: (context) => {
     console.warn("[ai-usage] Telemetry recording skipped due to error", context);

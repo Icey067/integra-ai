@@ -24,6 +24,24 @@ export function formatSuccessRate(succeeded: number, total: number): string {
   return `${pct}% success rate`;
 }
 
+export function formatRetryCount({
+  retryCount,
+  eventCount,
+  missingRetryEventsCount,
+}: {
+  retryCount: number;
+  eventCount: number;
+  missingRetryEventsCount: number;
+}): string {
+  if (eventCount > 0 && missingRetryEventsCount === eventCount) {
+    return "Retries unavailable";
+  }
+  const label = `${retryCount} ${retryCount === 1 ? "retry" : "retries"}`;
+  return missingRetryEventsCount > 0
+    ? `${label} measured · ${missingRetryEventsCount} unmeasured`
+    : label;
+}
+
 export function formatTokenCount(tokens: number | null | undefined): string {
   if (tokens === null || tokens === undefined || !Number.isFinite(tokens)) {
     return "—";

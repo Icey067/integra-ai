@@ -933,7 +933,8 @@ export const aiUsageEvents = pgTable(
     estimatedCostUsdMicros: bigint("estimated_cost_usd_micros", {
       mode: "number",
     }),
-    retryCount: integer("retry_count").notNull().default(0),
+    // Null means the operation's retry count could not be measured.
+    retryCount: integer("retry_count"),
     status: aiUsageStatus("status").notNull(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },

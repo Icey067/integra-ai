@@ -35,6 +35,7 @@ import {
 import {
   formatLatencyMs,
   formatPipelineLabel,
+  formatRetryCount,
   formatSuccessRate,
   formatTokenCount,
 } from "@/modules/dashboard/ui/components/usage-formatting";
@@ -217,7 +218,7 @@ export const MeetingUsagePanel = ({ meetingId }: MeetingUsagePanelProps) => {
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
               {formatSuccessRate(totals.succeededCount, totals.eventCount)} ·{" "}
-              {totals.retryCount} retries
+              {formatRetryCount(totals)}
             </p>
           </CardContent>
         </Card>
@@ -236,7 +237,7 @@ export const MeetingUsagePanel = ({ meetingId }: MeetingUsagePanelProps) => {
               </div>
               <p className="text-muted-foreground tabular-nums">
                 {formatTokenCount(row.totalTokens)} tokens ·{" "}
-                {formatLatencyMs(row.avgLatencyMs)} · {row.retryCount} retries
+                {formatLatencyMs(row.avgLatencyMs)} · {formatRetryCount(row)}
               </p>
               <p className="font-medium tabular-nums">
                 {formatUsdMicros(row.estimatedCostUsdMicros)}
@@ -293,7 +294,7 @@ export const MeetingUsagePanel = ({ meetingId }: MeetingUsagePanelProps) => {
                     {formatUsdMicros(event.estimatedCostUsdMicros)}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
-                    {event.retryCount}
+                    {event.retryCount ?? "Unavailable"}
                   </TableCell>
                   <TableCell className="text-right">
                     <Badge

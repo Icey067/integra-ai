@@ -120,6 +120,7 @@ export interface UsageTotals {
   succeededCount: number;
   failedCount: number;
   retryCount: number;
+  missingRetryEventsCount: number;
   unknownPricingEventsCount: number;
   missingUsageEventsCount: number;
   pricedEventsCount: number;
@@ -131,6 +132,7 @@ export interface PipelineUsageBreakdown {
   succeededCount: number;
   failedCount: number;
   retryCount: number;
+  missingRetryEventsCount: number;
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
@@ -145,6 +147,7 @@ export interface ModelUsageBreakdown {
   succeededCount: number;
   failedCount: number;
   retryCount: number;
+  missingRetryEventsCount: number;
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
@@ -160,6 +163,7 @@ export interface MeetingUsageSummaryRow {
   succeededCount: number;
   failedCount: number;
   retryCount: number;
+  missingRetryEventsCount: number;
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
@@ -179,7 +183,7 @@ export interface UsageEventMetadataRow {
   latencyMs: number;
   estimatedCostUsdMicros: number | null;
   status: AiUsageStatusValue;
-  retryCount: number;
+  retryCount: number | null;
   createdAt: string;
 }
 
@@ -194,7 +198,7 @@ export interface UsageCsvRow extends Record<string, unknown> {
   latencyMs: number;
   estimatedCostUsd: string;
   status: AiUsageStatusValue;
-  retryCount: number;
+  retryCount: number | null;
 }
 
 const USAGE_CSV_COLUMNS: ReadonlyArray<CsvColumn<UsageCsvRow>> = [
@@ -223,7 +227,7 @@ export function buildUsageCsv(
     latencyMs: number;
     estimatedCostUsdMicros: number | null;
     status: AiUsageStatusValue;
-    retryCount: number;
+    retryCount: number | null;
   }>
 ): string {
   const csvRows: UsageCsvRow[] = rows.map((row) => ({
@@ -308,6 +312,7 @@ async function queryAggregates(whereClause: SQL) {
         eventCount: sql<string>`count(*)`,
         succeededCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'succeeded')`,
         retryCount: sql<string>`coalesce(sum(${aiUsageEvents.retryCount}), 0)`,
+        missingRetryEventsCount: sql<string>`count(*) filter (where ${aiUsageEvents.retryCount} is null)`,
         failedCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'failed')`,
         missingUsageEventsCount: sql<string>`count(*) filter (where ${aiUsageEvents.promptTokens} is null or ${aiUsageEvents.completionTokens} is null)`,
       })
@@ -319,6 +324,7 @@ async function queryAggregates(whereClause: SQL) {
         eventCount: sql<string>`count(*)`,
         succeededCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'succeeded')`,
         retryCount: sql<string>`coalesce(sum(${aiUsageEvents.retryCount}), 0)`,
+        missingRetryEventsCount: sql<string>`count(*) filter (where ${aiUsageEvents.retryCount} is null)`,
         failedCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'failed')`,
         promptTokens: sql<string>`coalesce(sum(${aiUsageEvents.promptTokens}), 0)`,
         completionTokens: sql<string>`coalesce(sum(${aiUsageEvents.completionTokens}), 0)`,
@@ -337,6 +343,7 @@ async function queryAggregates(whereClause: SQL) {
         eventCount: sql<string>`count(*)`,
         succeededCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'succeeded')`,
         retryCount: sql<string>`coalesce(sum(${aiUsageEvents.retryCount}), 0)`,
+        missingRetryEventsCount: sql<string>`count(*) filter (where ${aiUsageEvents.retryCount} is null)`,
         failedCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'failed')`,
         promptTokens: sql<string>`coalesce(sum(${aiUsageEvents.promptTokens}), 0)`,
         completionTokens: sql<string>`coalesce(sum(${aiUsageEvents.completionTokens}), 0)`,
@@ -365,6 +372,7 @@ async function queryAggregates(whereClause: SQL) {
       succeededCount: toSafeNumber(row.succeededCount),
       failedCount: toSafeNumber(row.failedCount),
       retryCount: toSafeNumber(row.retryCount),
+      missingRetryEventsCount: toSafeNumber(row.missingRetryEventsCount),
       promptTokens: toSafeNumber(row.promptTokens),
       completionTokens: toSafeNumber(row.completionTokens),
       totalTokens: toSafeNumber(row.totalTokens),
@@ -390,6 +398,7 @@ async function queryAggregates(whereClause: SQL) {
       succeededCount: toSafeNumber(row.succeededCount),
       failedCount: toSafeNumber(row.failedCount),
       retryCount: toSafeNumber(row.retryCount),
+      missingRetryEventsCount: toSafeNumber(row.missingRetryEventsCount),
       promptTokens: toSafeNumber(row.promptTokens),
       completionTokens: toSafeNumber(row.completionTokens),
       totalTokens: toSafeNumber(row.totalTokens),
@@ -408,6 +417,7 @@ async function queryAggregates(whereClause: SQL) {
     succeededCount: toSafeNumber(rawTotals?.succeededCount),
     failedCount: toSafeNumber(rawTotals?.failedCount),
     retryCount: toSafeNumber(rawTotals?.retryCount),
+    missingRetryEventsCount: toSafeNumber(rawTotals?.missingRetryEventsCount),
     unknownPricingEventsCount,
     pricedEventsCount,
     missingUsageEventsCount: toSafeNumber(rawTotals?.missingUsageEventsCount),
@@ -433,6 +443,7 @@ export async function getOwnerUsageSummary(
           eventCount: sql<string>`count(*)`,
           succeededCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'succeeded')`,
           retryCount: sql<string>`coalesce(sum(${aiUsageEvents.retryCount}), 0)`,
+          missingRetryEventsCount: sql<string>`count(*) filter (where ${aiUsageEvents.retryCount} is null)`,
           failedCount: sql<string>`count(*) filter (where ${aiUsageEvents.status} = 'failed')`,
           promptTokens: sql<string>`coalesce(sum(${aiUsageEvents.promptTokens}), 0)`,
           completionTokens: sql<string>`coalesce(sum(${aiUsageEvents.completionTokens}), 0)`,
@@ -474,6 +485,7 @@ export async function getOwnerUsageSummary(
       succeededCount: toSafeNumber(row.succeededCount),
       failedCount: toSafeNumber(row.failedCount),
       retryCount: toSafeNumber(row.retryCount),
+      missingRetryEventsCount: toSafeNumber(row.missingRetryEventsCount),
       promptTokens: toSafeNumber(row.promptTokens),
       completionTokens: toSafeNumber(row.completionTokens),
       totalTokens: toSafeNumber(row.totalTokens),

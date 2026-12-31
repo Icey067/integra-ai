@@ -7,6 +7,7 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import { drizzle } from "drizzle-orm/pg-proxy";
 
 import { REVERSED_DATE_RANGE_MESSAGE } from "@/lib/filters";
+import { formatRetryCount } from "../ui/components/usage-formatting";
 import {
   parseDateBoundary,
   usageByMeetingInputSchema,
@@ -32,7 +33,7 @@ interface StoredUsageEvent {
   completionTokens: number | null;
   totalTokens: number | null;
   latencyMs: number;
-  retryCount?: number;
+  retryCount?: number | null;
   estimatedCostUsdMicros: number | null;
   status: "succeeded" | "failed";
   createdAt: Date;
@@ -107,6 +108,7 @@ function createInMemoryUsageDb(seed: {
       succeededCount: String(succeededCount),
       failedCount: String(failedCount),
       retryCount: String(list.reduce((sum, e) => sum + (e.retryCount ?? 0), 0)),
+      missingRetryEventsCount: String(list.filter((e) => e.retryCount == null).length),
       pricedEventsCount: String(list.filter((e) => e.estimatedCostUsdMicros !== null).length),
       missingUsageEventsCount: String(missingUsageCount),
     };
@@ -167,7 +169,7 @@ function createInMemoryUsageDb(seed: {
             e.latencyMs,
             e.estimatedCostUsdMicros,
             e.status,
-            e.retryCount ?? 0,
+            e.retryCount ?? null,
             toPgTs(e.createdAt),
           ]),
         };
@@ -185,7 +187,7 @@ function createInMemoryUsageDb(seed: {
           e.latencyMs,
           e.estimatedCostUsdMicros,
           e.status,
-          e.retryCount ?? 0,
+          e.retryCount ?? null,
         ]),
       };
     }
@@ -208,6 +210,7 @@ function createInMemoryUsageDb(seed: {
             s.eventCount,
             s.succeededCount,
             s.retryCount,
+            s.missingRetryEventsCount,
             s.failedCount,
             s.promptTokens,
             s.completionTokens,
@@ -243,6 +246,7 @@ function createInMemoryUsageDb(seed: {
           s.eventCount,
           s.succeededCount,
           s.retryCount,
+          s.missingRetryEventsCount,
           s.failedCount,
           s.promptTokens,
           s.completionTokens,
@@ -297,6 +301,7 @@ function createInMemoryUsageDb(seed: {
           s.eventCount,
           s.succeededCount,
           s.retryCount,
+          s.missingRetryEventsCount,
           s.failedCount,
           s.promptTokens,
           s.completionTokens,
@@ -323,6 +328,7 @@ function createInMemoryUsageDb(seed: {
             s.eventCount,
             s.succeededCount,
             s.retryCount,
+            s.missingRetryEventsCount,
             s.failedCount,
             s.missingUsageEventsCount,
           ],
@@ -347,8 +353,9 @@ describe("ai_usage_events migration and schema alignment (#364)", () => {
       1
     );
 
-    const [sql, schema] = await Promise.all([
+    const [sql, retryCoverage, schema] = await Promise.all([
       readFile(join(drizzleDir, "0012_ai_usage_events.sql"), "utf8"),
+      readFile(join(drizzleDir, "0013_ai_usage_retry_coverage.sql"), "utf8"),
       readFile(join(process.cwd(), "src", "db", "schema.ts"), "utf8"),
     ]);
 
@@ -380,6 +387,10 @@ describe("ai_usage_events migration and schema alignment (#364)", () => {
     assert.match(sql, /CHECK \("retry_count" >= 0\)/i);
     assert.match(sql, /"estimated_cost_usd_micros" bigint/i);
 
+    assert.match(retryCoverage, /ALTER COLUMN "retry_count" DROP NOT NULL/);
+    assert.match(retryCoverage, /ALTER COLUMN "retry_count" DROP DEFAULT/);
+    assert.match(retryCoverage, /UPDATE "ai_usage_events" SET "retry_count" = NULL/);
+    assert.match(schema, /retryCount: integer\("retry_count"\),/);
     assert.match(schema, /ai_usage_events/);
     assert.match(schema, /ai_usage_events_user_created_idx/);
     assert.match(schema, /ai_usage_events_meeting_pipeline_idx/);
@@ -573,6 +584,8 @@ describe("dashboard AI usage router aggregation, owner isolation, and CSV export
     assert.strictEqual(summaryA.totals.succeededCount, 3);
     assert.strictEqual(summaryA.totals.failedCount, 1);
     assert.strictEqual(summaryA.totals.retryCount, 1);
+    assert.strictEqual(summaryA.totals.missingRetryEventsCount, 3);
+    assert.strictEqual(formatRetryCount(summaryA.totals), "1 retry measured · 3 unmeasured");
     assert.strictEqual(summaryA.totals.pricedEventsCount, 2);
     assert.strictEqual(summaryA.meetingsTruncated, false);
     assert.strictEqual(summaryA.meetings.find((row: { meetingId: string }) => row.meetingId === "mtg_a1").retryCount, 1);
@@ -589,6 +602,8 @@ describe("dashboard AI usage router aggregation, owner isolation, and CSV export
     // User B sees only User B's 1 event
     const summaryB = await callerB.getUsageSummary({});
     assert.strictEqual(summaryB.totals.eventCount, 1);
+    assert.strictEqual(summaryB.totals.missingRetryEventsCount, 1);
+    assert.strictEqual(formatRetryCount(summaryB.totals), "Retries unavailable");
     assert.strictEqual(summaryB.totals.estimatedCostUsdMicros, 52_500);
 
     // Date range filtering including exact boundary timestamps
@@ -630,6 +645,7 @@ describe("dashboard AI usage router aggregation, owner isolation, and CSV export
     assert.strictEqual(meetingA1.events.length, 2);
     assert.strictEqual(meetingA1.totals.retryCount, 1);
     assert.strictEqual(meetingA1.events[1].retryCount, 1);
+    assert.strictEqual(meetingA1.events[0].retryCount, null);
 
     // Owner-scoped & date-filtered CSV export
     const csvA = await callerA.exportUsageCsv({
@@ -641,6 +657,7 @@ describe("dashboard AI usage router aggregation, owner isolation, and CSV export
     assert.ok(csvA.csv.includes("mtg_a1"));
     assert.ok(csvA.csv.includes("custom-model-v1"));
     assert.ok(csvA.csv.includes('"succeeded","1"'));
+    assert.ok(csvA.csv.includes('"succeeded",""'));
 
     const localCsv = await callerA.exportUsageCsv({
       from: "2026-12-10T08:00:00.000Z",

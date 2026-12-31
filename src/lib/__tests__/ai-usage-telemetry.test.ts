@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { describe, it } from "node:test";
+import { drizzle } from "drizzle-orm/pg-proxy";
 
 import {
   buildAiUsageEventRecord,
@@ -113,7 +114,7 @@ describe("AI usage telemetry normalization & isolation (#364)", () => {
       completionTokens: 500,
       totalTokens: 1_500,
       latencyMs: 1_235,
-      retryCount: 0,
+      retryCount: null,
       estimatedCostUsdMicros: 7_500,
       status: "succeeded",
     });
@@ -135,6 +136,64 @@ describe("AI usage telemetry normalization & isolation (#364)", () => {
     assert.strictEqual(failedRow.estimatedCostUsdMicros, null);
     assert.strictEqual(failedRow.latencyMs, 0);
     assert.strictEqual(normalizeLatencyMs(Number.NaN), 0);
+  });
+
+  it("records one retry per additional Inngest attempt and ignores duplicate writes", async (t) => {
+    const stored = new Map<string, unknown[]>();
+    const db = drizzle(async (sql, params) => {
+      assert.match(sql, /on conflict \("id"\) do nothing$/);
+      const id = params[0] as string;
+      if (!stored.has(id)) stored.set(id, params);
+      return { rows: [] };
+    });
+    const dbPath = load.resolve("../../db");
+    const telemetryPath = load.resolve("../ai-usage-telemetry");
+    const originalDb = load.cache[dbPath];
+    const originalTelemetry = load.cache[telemetryPath];
+    load.cache[dbPath] = { filename: dbPath, loaded: true, exports: { db } } as NodeJS.Module;
+    delete load.cache[telemetryPath];
+    t.after(() => {
+      if (originalDb) load.cache[dbPath] = originalDb;
+      else delete load.cache[dbPath];
+      if (originalTelemetry) load.cache[telemetryPath] = originalTelemetry;
+      else delete load.cache[telemetryPath];
+    });
+    const { recordAiUsageEventSafe: record } = load(telemetryPath) as typeof import("../ai-usage-telemetry");
+    const input = {
+      userId: "owner_1",
+      meetingId: "meeting_1",
+      pipeline: "summary",
+      model: "gpt-4o",
+      usage: null,
+      latencyMs: 100,
+      status: "failed",
+    } as const;
+    const step = { runId: "run_1", stepId: "generate-summary" };
+    const first = { ...input, workflowAttempt: { ...step, attempt: 0 } };
+    const second = { ...input, workflowAttempt: { ...step, attempt: 1 } };
+    const third = { ...input, workflowAttempt: { ...step, attempt: 2 }, status: "succeeded" } as const;
+    const separateRun = { ...input, workflowAttempt: { ...step, runId: "run_2", attempt: 0 } };
+    const separateStep = { ...input, workflowAttempt: { ...step, stepId: "extract-risks", attempt: 0 } };
+
+    for (const current of [first, second, third, third, separateRun, separateStep]) {
+      assert.strictEqual(await record(current), true);
+    }
+    assert.strictEqual(stored.size, 5);
+    assert.deepStrictEqual(
+      [first, second, third, separateRun, separateStep].map((attempt) => {
+        const row = buildAiUsageEventRecord(attempt);
+        assert.ok(row.id && stored.has(row.id));
+        return row.retryCount;
+      }),
+      [0, 1, 1, 0, 0]
+    );
+    assert.strictEqual(buildAiUsageEventRecord(third).status, "succeeded");
+    assert.strictEqual(buildAiUsageEventRecord(input).retryCount, null);
+    assert.strictEqual(buildAiUsageEventRecord({ ...input, retryCount: 0 }).retryCount, 0);
+    assert.strictEqual(buildAiUsageEventRecord({ ...input, retryCount: 2 }).retryCount, 2);
+    assert.strictEqual(buildAiUsageEventRecord({ ...input,
+      workflowAttempt: { ...step, runId: "", attempt: 0 },
+    }).retryCount, null);
   });
 
   it("isolates database recording failures and logs only sanitized metadata", async () => {

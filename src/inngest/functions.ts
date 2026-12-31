@@ -143,7 +143,7 @@ export const meetingsProcessing = inngest.createFunction(
     },
   },
   { event: "meetings/processing" },
-  async ({ event, step, attempt }) => {
+  async ({ event, step, attempt, runId }) => {
     const response = await step.run("fetch-transcript", async () => {
       try {
         return await fetchTranscriptText(event.data.transcriptUrl, {
@@ -243,11 +243,10 @@ export const meetingsProcessing = inngest.createFunction(
         ? redactPiiText(meetingContext.agenda)
         : meetingContext?.agenda;
 
-    // Each Inngest attempt has its own event, so a retry contributes one
-    // extra call even when the zero-based attempt number is greater than one.
-    const retryCount = attempt > 0 ? 1 : 0;
-    const summary = await step.run("generate-summary", async () => {
+    const summaryStepId = "generate-summary";
+    const summary = await step.run(summaryStepId, async () => {
       const startedAt = performance.now();
+      const workflowAttempt = { runId, stepId: summaryStepId, attempt };
       let result: Awaited<ReturnType<typeof runMeetingInference>> | undefined;
       try {
         result = await runMeetingInference(
@@ -260,7 +259,7 @@ export const meetingsProcessing = inngest.createFunction(
           "Summarize the following transcript: " + JSON.stringify(promptTranscript)
         );
         if (!result.text.trim()) throw new Error("Empty summary response");
-        return { ...result, retryCount };
+        return { ...result, workflowAttempt };
       } catch (error) {
         if (meetingContext?.userId) {
           await recordAiUsageEventSafe({
@@ -270,7 +269,7 @@ export const meetingsProcessing = inngest.createFunction(
             model: result?.model ?? openaiModels.summary,
             usage: result?.usage ?? null,
             latencyMs: result?.latencyMs ?? performance.now() - startedAt,
-            retryCount,
+            workflowAttempt,
             status: "failed",
           });
         }
@@ -305,7 +304,7 @@ export const meetingsProcessing = inngest.createFunction(
           model: summary.model,
           usage: summary.usage,
           latencyMs: summary.latencyMs,
-          retryCount: summary.retryCount,
+          workflowAttempt: summary.workflowAttempt,
           status: "succeeded",
         });
       });
@@ -445,7 +444,8 @@ export const meetingsProcessing = inngest.createFunction(
 
     // Risk & blocker extraction and post-meeting alert evaluation also run
     // after the summary is saved and are fully failure-isolated (issue #221).
-    const riskResult = await step.run("extract-risks-and-alerts", async () => {
+    const risksStepId = "extract-risks-and-alerts";
+    const riskResult = await step.run(risksStepId, async () => {
       if (!meetingContext) {
         return { stored: 0, alertCreated: false, failed: false };
       }
@@ -654,7 +654,7 @@ export const meetingsProcessing = inngest.createFunction(
           model: inference?.model ?? "gpt-4o",
           usage: inference?.usage ?? null,
           latencyMs: inference?.latencyMs ?? performance.now() - startedAt,
-          retryCount,
+          workflowAttempt: { runId, stepId: risksStepId, attempt },
           status: outcome.failed ? "failed" : "succeeded",
         });
       }
