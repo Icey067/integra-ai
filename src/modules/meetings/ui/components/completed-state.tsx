@@ -63,6 +63,7 @@ import { MeetingGetOne } from "../../types";
 import { format } from "date-fns";
 import { formatDuration } from "@/lib/utils";
 import { findActiveChapterId } from "../../utils/chapter-navigation";
+import { hasVisibleTranscript } from "../../utils/visible-transcript";
 import { formatTalkDuration } from "../../utils/speaker-analytics";
 import { Transcript } from "./transcript";
 import { ChatProvider } from "./chat-provider";
@@ -257,14 +258,17 @@ export const CompletedState = ({ data }: Props) => {
     isTranscriptPolicyBlocked ||
     speakerAnalyticsQuery.error?.data?.code === "FORBIDDEN";
 
+  const showChapters = hasVisibleTranscript(data);
   const chaptersQuery = useQuery({
     ...trpc.meetings.getChapters.queryOptions({ meetingId: data.id }),
-    enabled: !isTranscriptPolicyBlocked && !data.transcriptPurgedAt && !data.redactedAt,
+    enabled: showChapters && !isTranscriptPolicyBlocked,
   });
 
   const chapters = useMemo(
-    () => chaptersQuery.data ?? [],
-    [chaptersQuery.data]
+    () => showChapters && !isTranscriptPolicyBlocked && chaptersQuery.isSuccess
+      ? chaptersQuery.data
+      : [],
+    [showChapters, isTranscriptPolicyBlocked, chaptersQuery.isSuccess, chaptersQuery.data]
   );
   const isChaptersForbidden =
     isTranscriptPolicyBlocked ||
@@ -754,20 +758,22 @@ export const CompletedState = ({ data }: Props) => {
             )}
           </div>
 
-          <div className="mt-4">
-            <MeetingChaptersList
-              chapters={chapters}
-              activeChapterId={activeChapterId}
-              isLoading={chaptersQuery.isPending && !isChaptersForbidden}
-              isError={chaptersQuery.isError && !isChaptersForbidden}
-              isPolicyRestricted={isChaptersForbidden}
-              isRevoked={Boolean(data.mediaPolicy?.revokedAt)}
-              isRetrying={chaptersQuery.isFetching}
-              errorMessage={chaptersQuery.error?.message}
-              onRetry={() => void chaptersQuery.refetch()}
-              onSelectChapter={handleTimestampClick}
-            />
-          </div>
+          {showChapters && (
+            <div className="mt-4">
+              <MeetingChaptersList
+                chapters={chapters}
+                activeChapterId={activeChapterId}
+                isLoading={chaptersQuery.isPending && !isChaptersForbidden}
+                isError={chaptersQuery.isError && !isChaptersForbidden}
+                isPolicyRestricted={isChaptersForbidden}
+                isRevoked={Boolean(data.mediaPolicy?.revokedAt)}
+                isRetrying={chaptersQuery.isFetching}
+                errorMessage={chaptersQuery.error?.message}
+                onRetry={() => void chaptersQuery.refetch()}
+                onSelectChapter={handleTimestampClick}
+              />
+            </div>
+          )}
         </TabsContent>
 
         <TabsContent value="summary">

@@ -478,6 +478,7 @@ describe("meetings.getChapters authorization and ordering (#361)", () => {
       },
     ];
 
+    meetingsData.push({ ...meetingsData[0], id: "mtg_purged" });
     const chaptersData = [
       {
         id: "ch_2",
@@ -532,6 +533,7 @@ describe("meetings.getChapters authorization and ordering (#361)", () => {
               m.userId,
               toPgTs(m.redactedAt),
               toPgTs(m.transcriptPurgedAt),
+              m.id === "mtg_purged" ? null : "https://example.com/transcript",
               p ? p.id : null,
               p ? p.meetingId : null,
               p ? p.userId : null,
@@ -549,6 +551,7 @@ describe("meetings.getChapters authorization and ordering (#361)", () => {
 
       if (normalized.includes('from "meeting_chapters"')) {
         const meetingId = params[0] as string;
+        assert.notEqual(meetingId, "mtg_purged");
         const rows = chaptersData
           .filter((c) => c.meetingId === meetingId)
           .sort((a, b) => a.orderIndex - b.orderIndex || a.startMs - b.startMs)
@@ -602,6 +605,8 @@ describe("meetings.getChapters authorization and ordering (#361)", () => {
     const callerB = meetingsRouter.createCaller({
       auth: { user: { id: "user_b" } },
     });
+
+    assert.deepEqual(await callerA.getChapters({ meetingId: "mtg_purged" }), []);
 
     // Owner gets chapters in deterministic orderIndex ASC
     const chapters = await callerA.getChapters({ meetingId: "mtg_owner" });

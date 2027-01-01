@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, ne } from "drizzle-orm";
+import { hasCurrentTranscript, withCurrentTranscript } from "@/modules/retention/server/transcript-source";
 import { NonRetriableError, RetryAfterError } from "inngest";
 import { createAgent, openai, TextMessage } from "@inngest/agent-kit";
 
@@ -676,6 +677,15 @@ export const meetingsProcessing = inngest.createFunction(
         return { stored: 0, skipped: true, failed: false };
       }
 
+      const source = {
+        meetingId: event.data.meetingId,
+        userId: meetingContext.userId,
+        transcriptUrl: event.data.transcriptUrl,
+      };
+      if (!(await hasCurrentTranscript(db, source))) {
+        return { stored: 0, skipped: true, failed: false };
+      }
+
       const durationMs = computeMeetingDurationMs(
         meetingContext.startedAt,
         meetingContext.endedAt
@@ -710,7 +720,7 @@ export const meetingsProcessing = inngest.createFunction(
           return first.content as string;
         },
         replaceChapters: async (chapters) => {
-          return db.transaction(async (tx) => {
+          return withCurrentTranscript(db, source, async (tx) => {
             await tx
               .delete(meetingChapters)
               .where(eq(meetingChapters.meetingId, event.data.meetingId));
