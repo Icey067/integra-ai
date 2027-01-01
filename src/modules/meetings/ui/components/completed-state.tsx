@@ -62,6 +62,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { MeetingGetOne } from "../../types";
 import { format } from "date-fns";
 import { formatDuration } from "@/lib/utils";
+import { hasVisibleTranscript } from "../../utils/visible-transcript";
 import { formatTalkDuration } from "../../utils/speaker-analytics";
 import { Transcript } from "./transcript";
 import { ChatProvider } from "./chat-provider";
@@ -252,13 +253,10 @@ export const CompletedState = ({ data }: Props) => {
     isTranscriptPolicyBlocked ||
     speakerAnalyticsQuery.error?.data?.code === "FORBIDDEN";
 
+  const showEngagement = hasVisibleTranscript(data);
   const engagementTimelineQuery = useQuery({
     ...trpc.meetings.getEngagementTimeline.queryOptions({ meetingId: data.id }),
-    enabled:
-      Boolean(data.hasTranscript) &&
-      !data.transcriptPurgedAt &&
-      !data.redactedAt &&
-      !isTranscriptPolicyBlocked,
+    enabled: showEngagement && !isTranscriptPolicyBlocked,
   });
 
   const isEngagementForbidden =
@@ -1039,9 +1037,9 @@ export const CompletedState = ({ data }: Props) => {
             </Card>
           )}
 
-          {!data.transcriptPurgedAt && data.hasTranscript && (
+          {showEngagement && (
             <EngagementTimeline
-              segments={engagementTimelineQuery.data ?? []}
+              segments={engagementTimelineQuery.isSuccess && !isEngagementForbidden ? engagementTimelineQuery.data : []}
               isLoading={engagementTimelineQuery.isPending && !isEngagementForbidden}
               isError={engagementTimelineQuery.isError && !isEngagementForbidden}
               isPolicyRestricted={isEngagementForbidden}

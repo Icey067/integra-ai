@@ -467,6 +467,7 @@ describe("meetings.getEngagementTimeline authorization & ordering (#363)", () =>
       },
     ];
 
+    meetingsData.push({ ...meetingsData[0], id: "mtg_purged" });
     const segmentsData = [
       {
         id: "seg_2",
@@ -513,6 +514,7 @@ describe("meetings.getEngagementTimeline authorization & ordering (#363)", () =>
               m.userId,
               toPgTs(m.redactedAt),
               toPgTs(m.transcriptPurgedAt),
+              m.id === "mtg_purged" ? null : "https://example.com/transcript",
               p ? p.id : null,
               p ? p.meetingId : null,
               p ? p.userId : null,
@@ -530,6 +532,7 @@ describe("meetings.getEngagementTimeline authorization & ordering (#363)", () =>
 
       if (normalized.includes('from "meeting_engagement_segments"')) {
         const meetingId = params[0] as string;
+        assert.notEqual(meetingId, "mtg_purged");
         return {
           rows: segmentsData
             .filter((s) => s.meetingId === meetingId)
@@ -587,6 +590,7 @@ describe("meetings.getEngagementTimeline authorization & ordering (#363)", () =>
       auth: { user: { id: "user_b" } },
     });
 
+    assert.deepEqual(await callerA.getEngagementTimeline({ meetingId: "mtg_purged" }), []);
     const result = await callerA.getEngagementTimeline({
       meetingId: "mtg_owner",
     });

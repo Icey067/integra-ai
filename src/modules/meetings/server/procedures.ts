@@ -1880,6 +1880,7 @@ export const meetingsRouter = createTRPCRouter({
             userId: meetings.userId,
             redactedAt: meetings.redactedAt,
             transcriptPurgedAt: meetings.transcriptPurgedAt,
+            transcriptUrl: meetings.transcriptUrl,
           },
           policy: meetingAccessPolicies,
         })
@@ -1897,12 +1898,16 @@ export const meetingsRouter = createTRPCRouter({
         });
       }
 
+      if (row.meeting.redactedAt || row.meeting.transcriptPurgedAt || !row.meeting.transcriptUrl?.trim()) {
+        return [];
+      }
+
       const evaluation = evaluateMediaAccess({
         actorUserId: ctx.auth.user.id,
         meeting: {
           id: row.meeting.id,
           userId: row.meeting.userId,
-          transcriptUrl: "https://engagement.integra.example/transcript",
+          transcriptUrl: row.meeting.transcriptUrl,
         },
         policy: row.policy ?? null,
         asset: "transcript",
@@ -1910,10 +1915,6 @@ export const meetingsRouter = createTRPCRouter({
 
       if (!evaluation.allowed) {
         throw toMediaTRPCError(evaluation);
-      }
-
-      if (row.meeting.redactedAt || row.meeting.transcriptPurgedAt) {
-        return [];
       }
 
       return db
