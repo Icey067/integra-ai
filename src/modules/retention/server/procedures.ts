@@ -793,10 +793,7 @@ export const retentionRouter = createTRPCRouter({
             .where(eq(meetingExportRequests.userId, userId))
             .groupBy(meetingExportRequests.status),
           db
-            .select({
-              total: count(),
-              holdSnapshots: sql<number>`count(*) filter (where ${holdSnapshotFilter})`,
-            })
+            .select({ total: count() })
             .from(meetingDeletionAudit)
             .where(eq(meetingDeletionAudit.userId, userId)),
           db
@@ -820,6 +817,8 @@ export const retentionRouter = createTRPCRouter({
             .limit(input.auditLimit),
           db
             .select({
+              // Count matching rows before LIMIT in the same database snapshot.
+              snapshotTotal: sql`count(*) over ()`.mapWith(Number),
               id: meetingDeletionAudit.id,
               userId: meetingDeletionAudit.userId,
               actorId: meetingDeletionAudit.actorId,
@@ -866,7 +865,7 @@ export const retentionRouter = createTRPCRouter({
             auditEventsTotal: Number(auditTotalRows[0]?.total ?? 0),
             auditLogs: toRequiredUserAudits(recentAuditRows),
             holdSnapshotAudits: toRequiredUserAudits(holdSnapshotRows),
-            holdReasonSnapshotsTotal: Number(auditTotalRows[0]?.holdSnapshots ?? 0),
+            holdReasonSnapshotsTotal: holdSnapshotRows[0]?.snapshotTotal ?? 0,
             auditLimit: input.auditLimit,
           },
           input.format
