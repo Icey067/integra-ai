@@ -384,16 +384,16 @@ describe("engagement analysis orchestration & isolation (#363)", () => {
 });
 
 describe("meeting_engagement_segments migration alignment (#363)", () => {
-  it("defines 0012 migration with enum, cascade FK, check constraints, and unique index", async () => {
+  it("defines 0018 migration with enum, cascade FK, check constraints, and unique index", async () => {
     const drizzleDir = join(process.cwd(), "drizzle");
     const entries = await readdir(drizzleDir);
     const sqlFiles = entries.filter((name) => name.endsWith(".sql")).sort();
 
     assert.ok(sqlFiles.includes("0011_email_notification_preferences.sql"));
-    assert.ok(sqlFiles.includes("0012_meeting_engagement_segments.sql"));
+    assert.ok(sqlFiles.includes("0018_meeting_engagement_segments.sql"));
 
     const [sql, schema] = await Promise.all([
-      readFile(join(drizzleDir, "0012_meeting_engagement_segments.sql"), "utf8"),
+      readFile(join(drizzleDir, "0018_meeting_engagement_segments.sql"), "utf8"),
       readFile(join(process.cwd(), "src", "db", "schema.ts"), "utf8"),
     ]);
 
