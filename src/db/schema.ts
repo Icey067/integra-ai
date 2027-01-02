@@ -94,6 +94,32 @@ export const agents = pgTable("agents", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
+export const agentPromptVersions = pgTable(
+  "agent_prompt_versions",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => nanoid()),
+    agentId: text("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    versionNumber: integer("version_number").notNull(),
+    name: text("name").notNull(),
+    instructions: text("instructions").notNull(),
+    voice: text("voice").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("agent_prompt_versions_agent_version_idx").on(
+      table.agentId,
+      table.versionNumber
+    ),
+  ]
+);
+
 export const meetingStatus = pgEnum("meeting_status", [
   "upcoming",
   "active",
@@ -101,6 +127,22 @@ export const meetingStatus = pgEnum("meeting_status", [
   "processing",
   "cancelled"
 ]);
+
+export const meetingRecurrence = pgEnum("meeting_recurrence", ["daily", "weekly", "biweekly", "monthly"]);
+export const meetingSeriesStatus = pgEnum("meeting_series_status", ["active", "cancelled", "completed"]);
+export const meetingProvisioningStatus = pgEnum("meeting_provisioning_status", ["pending", "provisioning", "ready", "failed"]);
+export const meetingSeries = pgTable("meeting_series", {
+  id: text("id").primaryKey().$defaultFn(() => nanoid()),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  agentId: text("agent_id").references(() => agents.id, { onDelete: "set null" }),
+  name: text("name").notNull(), agenda: text("agenda"),
+  recurrence: meetingRecurrence("recurrence").notNull(),
+  recurrenceDay: integer("recurrence_day"),
+  startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+  timezone: text("timezone").notNull(), endsAt: timestamp("ends_at", { withTimezone: true }),
+  status: meetingSeriesStatus("status").notNull().default("active"),
+  createdAt: timestamp("created_at").notNull().defaultNow(), updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => [index("meeting_series_user_status_idx").on(table.userId, table.status)]);
 
 export const meetings = pgTable("meetings", {
   id: text("id")
@@ -129,7 +171,41 @@ export const meetings = pgTable("meetings", {
   recordingPurgedAt: timestamp("recording_purged_at"),
   redactedAt: timestamp("redacted_at"),
   reminderSentAt: timestamp("reminder_sent_at"),
+  seriesId: text("series_id").references(() => meetingSeries.id, { onDelete: "set null" }),
+  occurrenceKey: text("occurrence_key"),
+  originalOccurrenceKey: text("original_occurrence_key"),
+  occurrenceModified: boolean("occurrence_modified").notNull().default(false),
+  provisioningStatus: meetingProvisioningStatus("provisioning_status").notNull().default("pending"),
+  databaseProvisioned: boolean("database_provisioned").notNull().default(true),
+  streamProvisioned: boolean("stream_provisioned").notNull().default(false),
+  webhookProvisioned: boolean("webhook_provisioned").notNull().default(false),
 });
+
+export const meetingNotes = pgTable(
+  "meeting_notes",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => nanoid()),
+    meetingId: text("meeting_id")
+      .notNull()
+      .references(() => meetings.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    timestampMs: integer("timestamp_ms"),
+    content: text("content").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("meeting_notes_meeting_user_timestamp_idx").on(
+      table.meetingId,
+      table.userId,
+      table.timestampMs
+    ),
+  ]
+);
 
 // One reusable window per meeting and Stream sender, including after a restart.
 export const askAiRateLimits = pgTable(

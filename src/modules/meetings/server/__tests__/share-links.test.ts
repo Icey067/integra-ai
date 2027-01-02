@@ -199,14 +199,14 @@ describe("public payload allowlist & PII redaction (#362)", () => {
 });
 
 describe("meeting_share_links migration alignment (#362)", () => {
-  it("defines 0012 migration with cascade FKs, unique token_hash, and non-negative view_count", async () => {
+  it("defines 0019 migration with cascade FKs, unique token_hash, and non-negative view_count", async () => {
     const drizzleDir = join(process.cwd(), "drizzle");
     const entries = await readdir(drizzleDir);
     const sqlFiles = entries.filter((name) => name.endsWith(".sql")).sort();
-    assert.ok(sqlFiles.includes("0012_meeting_share_links.sql"));
+    assert.ok(sqlFiles.includes("0019_meeting_share_links.sql"));
 
     const [sql, schema] = await Promise.all([
-      readFile(join(drizzleDir, "0012_meeting_share_links.sql"), "utf8"),
+      readFile(join(drizzleDir, "0019_meeting_share_links.sql"), "utf8"),
       readFile(join(process.cwd(), "src", "db", "schema.ts"), "utf8"),
     ]);
 
