@@ -355,21 +355,21 @@ function createInMemoryUsageDb(seed: {
 }
 
 describe("ai_usage_events migration and schema alignment (#364)", () => {
-  it("uses unique migration 0012 after 0011 and defines required columns, FKs, constraints, and indexes", async () => {
+  it("uses unique migration 0020 after current main migrations and defines required columns, FKs, constraints, and indexes", async () => {
     const drizzleDir = join(process.cwd(), "drizzle");
     const entries = await readdir(drizzleDir);
     const sqlFiles = entries.filter((name) => name.endsWith(".sql")).sort();
 
     assert.ok(sqlFiles.includes("0011_email_notification_preferences.sql"));
-    assert.ok(sqlFiles.includes("0012_ai_usage_events.sql"));
+    assert.ok(sqlFiles.includes("0020_ai_usage_events.sql"));
     assert.strictEqual(
-      sqlFiles.filter((name) => name.startsWith("0012_")).length,
+      sqlFiles.filter((name) => name.startsWith("0020_")).length,
       1
     );
 
     const [sql, retryCoverage, schema] = await Promise.all([
-      readFile(join(drizzleDir, "0012_ai_usage_events.sql"), "utf8"),
-      readFile(join(drizzleDir, "0013_ai_usage_retry_coverage.sql"), "utf8"),
+      readFile(join(drizzleDir, "0020_ai_usage_events.sql"), "utf8"),
+      readFile(join(drizzleDir, "0021_ai_usage_retry_coverage.sql"), "utf8"),
       readFile(join(process.cwd(), "src", "db", "schema.ts"), "utf8"),
     ]);
 
