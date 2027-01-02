@@ -27,6 +27,7 @@ import {
   DownloadIcon,
   KeyboardIcon,
   RefreshCwIcon,
+  StickyNoteIcon,
   UsersIcon,
 } from "lucide-react";
 
@@ -65,6 +66,7 @@ import { formatDuration } from "@/lib/utils";
 import { findActiveChapterId } from "../../utils/chapter-navigation";
 import { hasVisibleTranscript } from "../../utils/visible-transcript";
 import { formatTalkDuration } from "../../utils/speaker-analytics";
+import { SummaryHeading } from "./summary-heading";
 import { Transcript } from "./transcript";
 import { ChatProvider } from "./chat-provider";
 import { DecisionRegister } from "./decision-register";
@@ -77,6 +79,7 @@ import {
   MeetingChaptersList,
 } from "./meeting-chapters";
 import { RiskPanel } from "./risk-panel";
+import { MeetingNotesPanel } from "./meeting-notes-panel";
 
 interface Props {
   data: MeetingGetOne;
@@ -104,6 +107,7 @@ const VALID_TABS = new Set([
   "chat",
   "decisions",
   "risks",
+  "notes",
   "access",
 ]);
 
@@ -123,7 +127,7 @@ const SHORTCUT_ITEMS: ReadonlyArray<{ keys: string; description: string }> = [
   { keys: "/", description: "Focus transcript search" },
   { keys: "[", description: "Previous transcript segment" },
   { keys: "]", description: "Next transcript segment" },
-  { keys: "1–7", description: "Switch meeting tabs" },
+  { keys: "1–8", description: "Switch meeting tabs" },
   { keys: "?", description: "Open keyboard shortcuts help" },
 ];
 
@@ -185,7 +189,8 @@ export const CompletedState = ({ data }: Props) => {
         "4": "chat",
         "5": "decisions",
         "6": "risks",
-        "7": "access",
+        "7": "notes",
+        "8": "access",
       };
       const targetTab = tabByKey[event.key];
       if (targetTab) {
@@ -579,6 +584,11 @@ export const CompletedState = ({ data }: Props) => {
                 )}
               </TabsTrigger>
 
+              <TabsTrigger value="notes" className={TAB_TRIGGER_CLASS}>
+                <StickyNoteIcon aria-hidden="true" />
+                Notes
+              </TabsTrigger>
+
               <TabsTrigger value="access" className={TAB_TRIGGER_CLASS}>
                 <ShieldCheckIcon aria-hidden="true" />
                 Access &amp; Audit
@@ -617,6 +627,18 @@ export const CompletedState = ({ data }: Props) => {
         <TabsContent value="risks">
           <RiskPanel
             meetingId={data.id}
+            onTimestampClick={handleTimestampClick}
+          />
+        </TabsContent>
+
+        <TabsContent
+          value="notes"
+          forceMount
+          className="data-[state=inactive]:hidden"
+        >
+          <MeetingNotesPanel
+            meetingId={data.id}
+            currentTimeMs={currentTimeMs}
             onTimestampClick={handleTimestampClick}
           />
         </TabsContent>
@@ -842,9 +864,7 @@ export const CompletedState = ({ data }: Props) => {
                     h2: (props) => (
                       <h2 className="text-xl font-medium mb-6" {...props} />
                     ),
-                    h3: (props) => (
-                      <h3 className="text-lg font-medium mb-6" {...props} />
-                    ),
+                    h3: SummaryHeading,
                     h4: (props) => (
                       <h4 className="text-base font-medium mb-6" {...props} />
                     ),

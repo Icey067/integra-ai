@@ -12,7 +12,15 @@ test("video tokens carry a backdated iat and expire after one hour", async (t) =
   const rpc = initTRPC.create();
   const load = createRequire(__filename);
   const services = {
-    "@/db": { db: {} },
+    "@/db": {
+      db: {
+        select: () => ({
+          from: () => ({
+            where: async () => [{ status: "active" }],
+          }),
+        }),
+      },
+    },
     "@/trpc/init": {
       createTRPCRouter: rpc.router,
       protectedProcedure: rpc.procedure,
@@ -40,7 +48,7 @@ test("video tokens carry a backdated iat and expire after one hour", async (t) =
   ).meetingsRouter.createCaller({
     auth: { user: { id: "user-1", name: "Test User", image: null } },
   });
-  const token: string = await caller.generateToken();
+  const token: string = await caller.generateToken({ id: "meeting-1" });
   const payload = JSON.parse(
     Buffer.from(token.split(".")[1], "base64url").toString("utf8")
   );
